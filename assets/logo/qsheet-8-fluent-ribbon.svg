@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <linearGradient id="navy8" x1="72" y1="56" x2="384" y2="384" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="55%" stop-color="#1E3A8A"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="mint8" x1="252" y1="252" x2="452" y2="452" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+  </defs>
+
+  <g transform="translate(16 16)">
+  <!-- Modern Squircle Q Body (pure transparent mark) -->
+  <path
+    d="M392 224
+       V168 C392 108.353 343.647 60 284 60
+       H168 C108.353 60 60 108.353 60 168
+       V284 C60 343.647 108.353 392 168 392
+       H232"
+    stroke="url(#navy8)"
+    stroke-width="64"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+
+  <!-- Inner subtle blueprint corner dot -->
+  <rect x="148" y="148" width="52" height="52" rx="14" fill="#DBEAFE"/>
+
+  <!-- Interlocking Fluent Emerald Sheet Tail -->
+  <g>
+    <!-- Main emerald tile -->
+    <rect x="256" y="256" width="196" height="196" rx="44" fill="url(#mint8)"/>
+    <!-- Crisp white spreadsheet grid inside tail -->
+    <rect x="292" y="294" width="124" height="28" rx="8" fill="#FFFFFF" fill-opacity="0.95"/>
+    <rect x="292" y="338" width="56" height="28" rx="8" fill="#FFFFFF" fill-opacity="0.72"/>
+    <rect x="360" y="338" width="56" height="28" rx="8" fill="#FFFFFF" fill-opacity="0.72"/>
+    <rect x="292" y="382" width="56" height="28" rx="8" fill="#FFFFFF" fill-opacity="0.48"/>
+    <rect x="360" y="382" width="56" height="28" rx="8" fill="#FFFFFF" fill-opacity="0.95"/>
+  </g>
+  </g>
+</svg>

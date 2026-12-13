@@ -1,0 +1,527 @@
+import { useEffect, useRef, useState } from "react";
+import { Compass, FileText, Loader2, Sparkles } from "lucide-react";
+import type { ActiveDoc, Spot } from "../types";
+
+const LAYER_COLORS = [
+  "#64748b",
+  "#2563eb",
+  "#10b981",
+  "#f97316",
+  "#06b6d4",
+  "#e11d48",
+  "#eab308",
+  "#84cc16",
+];
+
+interface DrawingCanvasProps {
+  doc: ActiveDoc;
+  pdfDataUrl: string | null;
+  loading: boolean;
+  zoom: number;
+  fitSignal: number;
+  drawingRegion: boolean;
+  regionPoints: Spot[];
+  regionClosed: boolean;
+  highlightSpot: { spot: Spot; label: string } | null;
+  hiddenLayers: Set<number>;
+  dark: boolean;
+  onZoomChange: (zoom: number) => void;
+  onAddRegionPoint: (spot: Spot) => void;
+  onCloseRegion: () => void;
+  onUndoRegionPoint: () => void;
+  onCancelRegion: () => void;
+  onOpenPdf: () => void;
+  onOpenDwg: () => void;
+  onLoadDemo: () => void;
+}
+
+export function DrawingCanvas({
+  doc,
+  pdfDataUrl,
+  loading,
+  zoom,
+  fitSignal,
+  drawingRegion,
+  regionPoints,
+  regionClosed,
+  highlightSpot,
+  hiddenLayers,
+  dark,
+  onZoomChange,
+  onAddRegionPoint,
+  onCloseRegion,
+  onUndoRegionPoint,
+  onCancelRegion,
+  onOpenPdf,
+  onOpenDwg,
+  onLoadDemo,
+}: DrawingCanvasProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const imageRef = useRef<HTMLImageElement | null>(null);
+  const [imageReady, setImageReady] = useState(0);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [dragging, setDragging] = useState(false);
+  const dragStartRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
+  const [cursorFrac, setCursorFrac] = useState<Spot | null>(null);
+  const [hoverSnap, setHoverSnap] = useState(false);
+
+  // Load PDF bitmap image whenever dataUrl changes
+  useEffect(() => {
+    if (!pdfDataUrl) {
+      imageRef.current = null;
+      return;
+    }
+    const img = new Image();
+    img.onload = () => {
+      imageRef.current = img;
+      setImageReady((v) => v + 1);
+    };
+    img.src = pdfDataUrl;
+  }, [pdfDataUrl]);
+
+  // Reset pan when fitSignal fires
+  useEffect(() => {
+    setPan({ x: 0, y: 0 });
+  }, [fitSignal]);
+
+  // Esc key cancels polygon drawing
+  useEffect(() => {
+    if (!drawingRegion) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onCancelRegion();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [drawingRegion, onCancelRegion]);
+
+  // Compute displayed PDF page rectangle inside canvas coordinates
+  function getPdfRect(cw: number, ch: number) {
+    const img = imageRef.current;
+    if (!img || !img.naturalWidth || !img.naturalHeight) return null;
+    const pad = 28;
+    const baseScale = Math.min((cw - pad * 2) / img.naturalWidth, (ch - pad * 2) / img.naturalHeight);
+    const w = img.naturalWidth * baseScale * zoom;
+    const h = img.naturalHeight * baseScale * zoom;
+    const x = (cw - w) / 2 + pan.x;
+    const y = (ch - h) / 2 + pan.y;
+    return { x, y, w, h };
+  }
+
+  // Center on highlighted beam spot when user clicks a code
+  useEffect(() => {
+    if (!highlightSpot || !containerRef.current || !imageRef.current) return;
+    const rect = containerRef.current.getBoundingClientRect();
+    const img = imageRef.current;
+    const targetZoom = Math.max(zoom, 2.2);
+    const pad = 28;
+    const baseScale = Math.min(
+      (rect.width - pad * 2) / img.naturalWidth,
+      (rect.height - pad * 2) / img.naturalHeight
+    );
+    const w = img.naturalWidth * baseScale * targetZoom;
+    const h = img.naturalHeight * baseScale * targetZoom;
+    const [fx, fy] = highlightSpot.spot;
+    onZoomChange(targetZoom);
+    setPan({
+      x: (0.5 - fx) * w,
+      y: (0.5 - fy) * h,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [highlightSpot]);
+
+  // Main render loop (runs on state/resize changes)
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const container = containerRef.current;
+    if (!canvas || !container) return;
+
+    const render = () => {
+      const rect = container.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const cw = Math.max(1, Math.floor(rect.width));
+      const ch = Math.max(1, Math.floor(rect.height));
+      if (canvas.width !== Math.floor(cw * dpr) || canvas.height !== Math.floor(ch * dpr)) {
+        canvas.width = Math.floor(cw * dpr);
+        canvas.height = Math.floor(ch * dpr);
+      }
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, cw, ch);
+
+      if (doc.kind === "pdf") {
+        const pageRect = getPdfRect(cw, ch);
+        const img = imageRef.current;
+        if (pageRect && img) {
+          // Subtle paper elevation shadow
+          ctx.save();
+          ctx.shadowColor = dark ? "rgba(0,0,0,0.55)" : "rgba(15,23,42,0.14)";
+          ctx.shadowBlur = 22;
+          ctx.shadowOffsetY = 6;
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(pageRect.x, pageRect.y, pageRect.w, pageRect.h);
+          ctx.restore();
+
+          ctx.drawImage(img, pageRect.x, pageRect.y, pageRect.w, pageRect.h);
+
+          // Draw polygon region overlay
+          if (regionPoints.length > 0) {
+            const pts = regionPoints.map(([fx, fy]) => ({
+              x: pageRect.x + fx * pageRect.w,
+              y: pageRect.y + fy * pageRect.h,
+            }));
+            ctx.save();
+            ctx.beginPath();
+            ctx.moveTo(pts[0].x, pts[0].y);
+            for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+            if (regionClosed) ctx.closePath();
+
+            if (regionClosed || pts.length >= 3) {
+              ctx.fillStyle = "rgba(16, 185, 129, 0.14)";
+              ctx.fill();
+            }
+            ctx.strokeStyle = "#10b981";
+            ctx.lineWidth = 2.25;
+            ctx.setLineDash(regionClosed ? [] : [6, 4]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Preview rubber-band edge while drawing
+            if (drawingRegion && cursorFrac) {
+              const cx = pageRect.x + cursorFrac[0] * pageRect.w;
+              const cy = pageRect.y + cursorFrac[1] * pageRect.h;
+              ctx.beginPath();
+              ctx.moveTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
+              ctx.lineTo(cx, cy);
+              ctx.strokeStyle = "rgba(16, 185, 129, 0.7)";
+              ctx.lineWidth = 1.5;
+              ctx.setLineDash([4, 4]);
+              ctx.stroke();
+              ctx.setLineDash([]);
+            }
+
+            // Vertex dots
+            pts.forEach((p, idx) => {
+              const isSnapFirst = idx === 0 && drawingRegion && pts.length >= 3 && hoverSnap;
+              ctx.beginPath();
+              ctx.arc(p.x, p.y, isSnapFirst ? 8 : 4.5, 0, Math.PI * 2);
+              ctx.fillStyle = isSnapFirst ? "#10b981" : "#ffffff";
+              ctx.fill();
+              ctx.strokeStyle = "#059669";
+              ctx.lineWidth = 2;
+              ctx.stroke();
+            });
+            ctx.restore();
+          }
+
+          // Highlight target pin for selected beam code
+          if (highlightSpot) {
+            const hx = pageRect.x + highlightSpot.spot[0] * pageRect.w;
+            const hy = pageRect.y + highlightSpot.spot[1] * pageRect.h;
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(hx, hy, 18, 0, Math.PI * 2);
+            ctx.fillStyle = "rgba(30, 58, 138, 0.16)";
+            ctx.fill();
+            ctx.lineWidth = 2.5;
+            ctx.strokeStyle = "#1e3a8a";
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.arc(hx, hy, 5, 0, Math.PI * 2);
+            ctx.fillStyle = "#10b981";
+            ctx.fill();
+
+            // Crisp pill tag
+            ctx.font = '700 12px "Cascadia Code", monospace';
+            const textW = ctx.measureText(highlightSpot.label).width;
+            const bx = hx + 16;
+            const by = hy - 26;
+            ctx.fillStyle = "#0f172a";
+            ctx.beginPath();
+            ctx.roundRect(bx, by, textW + 16, 24, 6);
+            ctx.fill();
+            ctx.fillStyle = "#34d399";
+            ctx.fillText(highlightSpot.label, bx + 8, by + 16);
+            ctx.restore();
+          }
+        }
+      } else if (doc.kind === "dwg") {
+        const [minX, minY, maxX, maxY] = doc.data.bounds;
+        const dw = Math.max(1e-3, maxX - minX);
+        const dh = Math.max(1e-3, maxY - minY);
+        const pad = 36;
+        const baseScale = Math.min((cw - pad * 2) / dw, (ch - pad * 2) / dh) * zoom;
+        const ox = cw / 2 - ((minX + maxX) / 2) * baseScale + pan.x;
+        const oy = ch / 2 + ((minY + maxY) / 2) * baseScale + pan.y;
+
+        // Draw CAD vector segments grouped by layer color
+        ctx.save();
+        ctx.lineWidth = 1.15;
+        for (const seg of doc.data.segments) {
+          if (hiddenLayers.has(seg.layer)) continue;
+          const x1 = ox + seg.from[0] * baseScale;
+          const y1 = oy - seg.from[1] * baseScale;
+          const x2 = ox + seg.to[0] * baseScale;
+          const y2 = oy - seg.to[1] * baseScale;
+          if (
+            (x1 < -50 && x2 < -50) ||
+            (x1 > cw + 50 && x2 > cw + 50) ||
+            (y1 < -50 && y2 < -50) ||
+            (y1 > ch + 50 && y2 > ch + 50)
+          ) {
+            continue;
+          }
+          ctx.strokeStyle = LAYER_COLORS[seg.layer % LAYER_COLORS.length];
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+        }
+
+        // Draw CAD text labels when legible
+        ctx.fillStyle = dark ? "#e2e8f0" : "#0f172a";
+        for (const lbl of doc.data.labels) {
+          if (hiddenLayers.has(lbl.layer)) continue;
+          const pxSize = Math.max(9, Math.min(22, lbl.height * baseScale));
+          if (pxSize < 8) continue;
+          const x = ox + lbl.at[0] * baseScale;
+          const y = oy - lbl.at[1] * baseScale;
+          if (x < -120 || x > cw + 120 || y < -40 || y > ch + 40) continue;
+          ctx.save();
+          ctx.translate(x, y);
+          if (lbl.rotation) ctx.rotate(-lbl.rotation);
+          ctx.font = `600 ${pxSize.toFixed(1)}px "Segoe UI", sans-serif`;
+          ctx.fillText(lbl.text, 0, 0);
+          ctx.restore();
+        }
+        ctx.restore();
+      }
+    };
+
+    render();
+    const ro = new ResizeObserver(render);
+    ro.observe(container);
+    return () => ro.disconnect();
+  }, [
+    doc,
+    imageReady,
+    zoom,
+    pan,
+    drawingRegion,
+    regionPoints,
+    regionClosed,
+    cursorFrac,
+    hoverSnap,
+    highlightSpot,
+    hiddenLayers,
+    dark,
+  ]);
+
+  function toPageFraction(clientX: number, clientY: number): { frac: Spot; px: { x: number; y: number }; pageRect: { x: number; y: number; w: number; h: number } } | null {
+    const container = containerRef.current;
+    if (!container || doc.kind !== "pdf") return null;
+    const rect = container.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+    const pageRect = getPdfRect(rect.width, rect.height);
+    if (!pageRect) return null;
+    const fx = (x - pageRect.x) / pageRect.w;
+    const fy = (y - pageRect.y) / pageRect.h;
+    return { frac: [fx, fy], px: { x, y }, pageRect };
+  }
+
+  function handleWheel(e: React.WheelEvent) {
+    if (doc.kind === "none") return;
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14;
+    const nextZoom = Math.min(8, Math.max(0.25, zoom * factor));
+    const ratio = nextZoom / zoom;
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (rect) {
+      const mx = e.clientX - rect.left - rect.width / 2;
+      const my = e.clientY - rect.top - rect.height / 2;
+      setPan((p) => ({
+        x: mx - (mx - p.x) * ratio,
+        y: my - (my - p.y) * ratio,
+      }));
+    }
+    onZoomChange(nextZoom);
+  }
+
+  function handlePointerDown(e: React.PointerEvent) {
+    if (doc.kind === "none") return;
+    if (drawingRegion && e.button === 0 && doc.kind === "pdf") {
+      const hit = toPageFraction(e.clientX, e.clientY);
+      if (!hit) return;
+      const [fx, fy] = hit.frac;
+      if (regionPoints.length >= 3) {
+        const firstX = hit.pageRect.x + regionPoints[0][0] * hit.pageRect.w;
+        const firstY = hit.pageRect.y + regionPoints[0][1] * hit.pageRect.h;
+        if (Math.hypot(hit.px.x - firstX, hit.px.y - firstY) <= 14) {
+          onCloseRegion();
+          return;
+        }
+      }
+      if (fx >= 0 && fx <= 1 && fy >= 0 && fy <= 1) {
+        onAddRegionPoint([fx, fy]);
+      }
+      return;
+    }
+
+    if (e.button === 0 || e.button === 1) {
+      setDragging(true);
+      dragStartRef.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y };
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    }
+  }
+
+  function handlePointerMove(e: React.PointerEvent) {
+    if (dragging && dragStartRef.current) {
+      setPan({
+        x: dragStartRef.current.panX + (e.clientX - dragStartRef.current.x),
+        y: dragStartRef.current.panY + (e.clientY - dragStartRef.current.y),
+      });
+      return;
+    }
+    if (doc.kind === "pdf") {
+      const hit = toPageFraction(e.clientX, e.clientY);
+      if (hit && hit.frac[0] >= 0 && hit.frac[0] <= 1 && hit.frac[1] >= 0 && hit.frac[1] <= 1) {
+        setCursorFrac(hit.frac);
+        if (drawingRegion && regionPoints.length >= 3) {
+          const firstX = hit.pageRect.x + regionPoints[0][0] * hit.pageRect.w;
+          const firstY = hit.pageRect.y + regionPoints[0][1] * hit.pageRect.h;
+          setHoverSnap(Math.hypot(hit.px.x - firstX, hit.px.y - firstY) <= 14);
+        } else {
+          setHoverSnap(false);
+        }
+      } else {
+        setCursorFrac(null);
+        setHoverSnap(false);
+      }
+    }
+  }
+
+  function handlePointerUp() {
+    setDragging(false);
+    dragStartRef.current = null;
+  }
+
+  function handleContextMenu(e: React.MouseEvent) {
+    if (drawingRegion) {
+      e.preventDefault();
+      onUndoRegionPoint();
+    }
+  }
+
+  if (doc.kind === "none") {
+    return (
+      <div className="relative flex-1 flex items-center justify-center bg-slate-100 dark:bg-slate-950 blueprint-dots p-8 overflow-hidden">
+        <div className="w-full max-w-md rounded-2xl bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 shadow-sm p-7 text-center">
+          <img
+            src="/qsheet-icon.svg"
+            alt="QSheet"
+            className="w-16 h-16 mx-auto mb-4 drop-shadow-sm"
+          />
+          <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
+            Mở bản vẽ để bắt đầu bóc tách
+          </h1>
+          <p className="mt-2 text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
+            Hỗ trợ quét mã dầm, kiểm tra bảng thống kê cốt thép, bóc tách data cửa, đo tường gạch và xem trực tiếp file AutoCAD DWG.
+          </p>
+
+          <div className="mt-6 grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={onOpenPdf}
+              className="inline-flex items-center justify-center gap-2 h-10 px-4 rounded-xl text-sm font-semibold bg-[#1E3A8A] hover:bg-[#172e6e] text-white transition cursor-pointer shadow-xs"
+            >
+              <FileText className="w-4 h-4" />
+              Chọn file PDF
+            </button>
+            <button
+              type="button"
+              onClick={onOpenDwg}
+              className="inline-flex items-center justify-center gap-2 h-10 px-4 rounded-xl text-sm font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 transition cursor-pointer"
+            >
+              <Compass className="w-4 h-4" />
+              Mở file DWG
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={onLoadDemo}
+            className="mt-3 w-full inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl text-xs font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/50 border border-emerald-200/80 dark:border-emerald-800/70 transition cursor-pointer"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            Mở bản vẽ mẫu để trải nghiệm giao diện ngay
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={containerRef}
+      onWheel={handleWheel}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
+      onContextMenu={handleContextMenu}
+      className={`relative flex-1 bg-slate-100 dark:bg-slate-950 blueprint-dots overflow-hidden select-none ${
+        drawingRegion
+          ? "cursor-crosshair"
+          : dragging
+          ? "cursor-grabbing"
+          : "cursor-grab"
+      }`}
+    >
+      <canvas ref={canvasRef} className="w-full h-full block" />
+
+      {/* Top instruction toast while drawing polygon region */}
+      {drawingRegion && (
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 flex items-center gap-3 px-3.5 py-2 rounded-xl bg-slate-900/92 text-slate-50 text-xs shadow-lg border border-slate-700/80 backdrop-blur">
+          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+          <span>
+            Bấm lên bản vẽ để chấm điểm ({regionPoints.length} điểm) · Bấm lại điểm đầu để đóng vùng ·{" "}
+            <kbd className="px-1 py-0.5 rounded bg-slate-800 text-[10px]">Chuột phải</kbd> bỏ điểm ·{" "}
+            <kbd className="px-1 py-0.5 rounded bg-slate-800 text-[10px]">Esc</kbd> huỷ
+          </span>
+        </div>
+      )}
+
+      {/* Loading overlay */}
+      {loading && (
+        <div className="absolute top-3 right-3 inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 shadow-sm text-xs font-medium text-slate-700 dark:text-slate-200">
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#1E3A8A] dark:text-emerald-400" />
+          Đang dựng bản vẽ…
+        </div>
+      )}
+
+      {/* Bottom HUD Status Pill */}
+      <div className="absolute bottom-3 left-3 flex items-center gap-3 px-3 py-1.5 rounded-lg bg-white/90 dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 backdrop-blur text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300 shadow-xs">
+        {doc.kind === "pdf" ? (
+          <>
+            <span>PDF · Cuộn để zoom · Kéo để di chuyển</span>
+            {cursorFrac && (
+              <span className="text-slate-400">
+                X {(cursorFrac[0] * 100).toFixed(1)}% · Y {(cursorFrac[1] * 100).toFixed(1)}%
+              </span>
+            )}
+          </>
+        ) : (
+          <>
+            <span>
+              DWG · {doc.data.segments.length.toLocaleString("vi-VN")} /{" "}
+              {doc.data.totalSegments.toLocaleString("vi-VN")} đoạn nét · {doc.data.layers.length} lớp
+            </span>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

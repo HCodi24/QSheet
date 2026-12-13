@@ -1,0 +1,18 @@
+# Build output and downloaded packages
+target/
+ui/node_modules/
+ui/dist/
+dist/
+src-tauri/gen/
+
+# Local tool data
+.codegraph/
+*.pkl
+
+# Drawings and spreadsheets of real projects must not be published
+*.pdf
+*.dwg
+*.dxf
+*.xls
+*.xlsx
+*.xlsm

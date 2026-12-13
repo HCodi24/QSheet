@@ -1,0 +1,101 @@
+export type Spot = [number, number];
+
+export interface PdfInfo {
+  path: string;
+  name: string;
+  pageCount: number;
+}
+
+export interface PdfPageData {
+  index: number;
+  pageCount: number;
+  dataUrl: string;
+}
+
+export interface BeamCode {
+  name: string;
+  spots: Spot[];
+}
+
+export interface ColumnMeta {
+  index: number;
+  name: string;
+  available: boolean;
+}
+
+export interface ScheduleCheck {
+  pages: number[];
+  hasBeam: boolean;
+  columns: ColumnMeta[];
+}
+
+export interface ExportBeamResult {
+  output: string;
+  suggestedName: string;
+  rows: number;
+  suspect: number;
+  fromPictures: number;
+  missing: string[];
+  reprinted: string[];
+}
+
+export interface DoorItem {
+  code: string;
+  width: number;
+  height: number;
+  kind: string;
+}
+
+export interface ExportDoorsResult {
+  output: string;
+  count: number;
+  doors: DoorItem[];
+  skipped: string[];
+}
+
+export interface WallEntry {
+  thickness: number;
+  metres: number;
+}
+
+export interface WallMeasureResult {
+  page: number;
+  notes: string[];
+  brick: WallEntry[];
+  block: WallEntry[];
+}
+
+export interface DwgSegment {
+  from: [number, number];
+  to: [number, number];
+  layer: number;
+  gap: number;
+}
+
+export interface DwgLabel {
+  at: [number, number];
+  height: number;
+  rotation: number;
+  text: string;
+  layer: number;
+}
+
+export interface DwgPayload {
+  path: string;
+  name: string;
+  bounds: [number, number, number, number];
+  layers: string[];
+  totalSegments: number;
+  segments: DwgSegment[];
+  labels: DwgLabel[];
+  skipped: number;
+  truncated: boolean;
+  missing: string[];
+}
+
+export type ActiveDoc =
+  | { kind: "none" }
+  | { kind: "pdf"; info: PdfInfo }
+  | { kind: "dwg"; data: DwgPayload };
+
+export type RegionTarget = "beam" | "wall";

@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>QSheet — 8 Mẫu Logo</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-dark: #0f172a;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 28px 24px 56px;
+    }
+    .wrap {
+      max-width: 1140px;
+      margin: 0 auto;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 16px;
+      margin-bottom: 24px;
+      flex-wrap: wrap;
+    }
+    h1 {
+      margin: 0;
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .sub {
+      margin: 6px 0 0;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    .badge {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: #e2e8f0;
+      color: #334155;
+    }
+    .section-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 28px 0 14px;
+      font-size: 14px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: #475569;
+    }
+    .section-title .pill {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #dbeafe;
+      color: #1d4ed8;
+      text-transform: none;
+      letter-spacing: 0;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap: 20px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+    }
+    .hero {
+      background: #ffffff;
+      display: grid;
+      place-items: center;
+      padding: 26px;
+      border-bottom: 1px solid var(--border);
+      aspect-ratio: 1 / 1;
+    }
+    .hero.checker {
+      background-image:
+        linear-gradient(45deg, #f1f5f9 25%, transparent 25%),
+        linear-gradient(-45deg, #f1f5f9 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #f1f5f9 75%),
+        linear-gradient(-45deg, transparent 75%, #f1f5f9 75%);
+      background-size: 20px 20px;
+      background-position: 0 0, 0 10px, 10px -10px, -10px 0px;
+      background-color: #ffffff;
+    }
+    .hero img {
+      width: 82%;
+      height: 82%;
+      object-fit: contain;
+      display: block;
+    }
+    .body {
+      padding: 16px 18px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      flex: 1;
+    }
+    .title-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    h2 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+    }
+    .tag {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #ecfdf5;
+      color: #047857;
+      white-space: nowrap;
+    }
+    .tag.blue {
+      background: #eff6ff;
+      color: #1d4ed8;
+    }
+    .desc {
+      margin: 0;
+      font-size: 13px;
+      line-height: 1.48;
+      color: var(--muted);
+    }
+    .bars {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: auto;
+    }
+    .bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+    }
+    .bar.light {
+      background: #f8fafc;
+      color: #0f172a;
+    }
+    .bar.dark {
+      background: var(--surface-dark);
+      color: #f8fafc;
+      border-color: #1e293b;
+    }
+    .lockup {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-weight: 700;
+      font-size: 14px;
+      letter-spacing: -0.01em;
+    }
+    .lockup img {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      object-fit: contain;
+    }
+    .lockup img.jpg {
+      background: #ffffff;
+    }
+    .sizes {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .sizes img {
+      border-radius: 4px;
+      object-fit: contain;
+    }
+    .sizes img.jpg {
+      background: #ffffff;
+    }
+    .s32 { width: 32px; height: 32px; }
+    .s20 { width: 20px; height: 20px; }
+    .s16 { width: 16px; height: 16px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>QSheet — 8 Mẫu Logo</h1>
+        <p class="sub">4 mẫu SVG nền trong suốt mới nhất ở trên + 4 mẫu đợt trước ở dưới để so sánh trực tiếp.</p>
+      </div>
+      <span class="badge">SVG Chuẩn Vector · Desktop Icon</span>
+    </header>
+
+    <div class="section-title">
+      4 Mẫu mới <span class="pill">SVG nền trong suốt · Dùng ngay</span>
+    </div>
+    <div class="grid">
+      <section class="card">
+        <div class="hero checker">
+          <img src="./qsheet-5-folded-sheet.svg" alt="Mẫu 5 Folded Sheet" />
+        </div>
+        <div class="body">
+          <div class="title-row">
+            <h2>Mẫu 5 · Folded Sheet</h2>
+            <span class="tag">SVG · Thân thiện</span>
+          </div>
+          <p class="desc">Icon xanh ngọc Excel bọc tờ bản vẽ gấp góc màu trắng, nổi bật chữ Q đậm ở giữa.</p>
+          <div class="bars">
+            <div class="bar light">
+              <div class="lockup"><img src="./qsheet-5-folded-sheet.svg" alt="" />QSheet</div>
+              <div class="sizes">
+                <img class="s32" src="./qsheet-5-folded-sheet.svg" alt="" />
+                <img class="s16" src="./qsheet-5-folded-sheet.svg" alt="" />
+              </div>
+            </div>
+            <div class="bar dark">
+              <div class="lockup"><img src="./qsheet-5-folded-sheet.svg" alt="" />QSheet</div>
+              <div class="sizes">
+                <img class="s20" src="./qsheet-5-folded-sheet.svg" alt="" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="hero checker">
+          <img src="./qsheet-6-isometric-cube.svg" alt="Mẫu 6 Isometric 3D" />
+        </div>
+        <div class="body">
+          <div class="title-row">
+            <h2>Mẫu 6 · Isometric 3D</h2>
+            <span class="tag blue">SVG · Kết cấu</span>
+          </div>
+          <p class="desc">Khối lục giác 3D phẳng xanh navy–blueprint kết hợp dải 3 ô xanh lá bậc thang tạo chữ Q.</p>
+          <div class="bars">
+            <div class="bar light">
+              <div class="lockup"><img src="./qsheet-6-isometric-cube.svg" alt="" />QSheet</div>
+              <div class="sizes">
+                <img class="s32" src="./qsheet-6-isometric-cube.svg" alt="" />
+                <img class="s16" src="./qsheet-6-isometric-cube.svg" alt="" />
+              </div>
+            </div>
+            <div class="bar dark">
+              <div class="lockup"><img src="./qsheet-6-isometric-cube.svg" alt="" />QSheet</div>
+              <div class="sizes">
+                <img class="s20" src="./qsheet-6-isometric-cube.svg" alt="" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="hero checker">
+          <img src="./qsheet-7-light-swiss.svg" alt="Mẫu 7 Swiss Light" />
+        </div>
+        <div class="body">
+          <div class="title-row">
+            <h2>Mẫu 7 · Swiss Light</h2>
+            <span class="tag">SVG · Nền sáng</span>
+          </div>
+          <p class="desc">Icon nền trắng phong cách Thụy Sĩ cực nổi trên taskbar tối: chữ Q đen + nét đo cam + ô Excel.</p>
+          <div class="bars">
+            <div class="bar light">
+              <div class="lockup"><img src="./qsheet-7-light-swiss.svg" alt="" />QSheet</div>
+              <div class="sizes">
+                <img class="s32" src="./qsheet-7-light-swiss.svg" alt="" />
+                <img class="s16" src="./qsheet-7-light-swiss.svg" alt="" />
+              </div>
+            </div>
+            <div class="bar dark">
+              <div class="lockup"><img src="./qsheet-7-light-swiss.svg" alt="" />QSheet</div>
+              <div class="sizes">
+                <img class="s20" src="./qsheet-7-light-swiss.svg" alt="" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="hero checker">
+          <img src="./qsheet-8-fluent-ribbon.svg" alt="Mẫu 8 Fluent Tile" />
+        </div>
+        <div class="body">
+          <div class="title-row">
+            <h2>Mẫu 8 · Fluent Grid</h2>
+            <span class="tag blue">SVG · Hiện đại</span>
+          </div>
+          <p class="desc">Khung chữ Q bo vuông phong cách Fluent/Stripe lồng thẻ bảng tính xanh ngọc tối giản, rõ nét ở 16px.</p>
+          <div class="bars">
+            <div class="bar light">
+              <div class="lockup"><img src="./qsheet-8-fluent-ribbon.svg" alt="" />QSheet</div>
+              <div class="sizes">
+                <img class="s32" src="./qsheet-8-fluent-ribbon.svg" alt="" />
+                <img class="s16" src="./qsheet-8-fluent-ribbon.svg" alt="" />
+              </div>
+            </div>
+            <div class="bar dark">
+              <div class="lockup"><img src="./qsheet-8-fluent-ribbon.svg" alt="" />QSheet</div>
+              <div class="sizes">
+                <img class="s20" src="./qsheet-8-fluent-ribbon.svg" alt="" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div class="section-title">
+      4 Mẫu đợt 1 <span class="pill">Để so sánh</span>
+    </div>
+    <div class="grid">
+      <section class="card">
+        <div class="hero">
+          <img src="./qsheet-concept-1-blueprint-grid.jpg" alt="Mẫu 1 Blueprint Grid" />
+        </div>
+        <div class="body">
+          <div class="title-row">
+            <h2>Mẫu 1 · Blueprint × Grid</h2>
+            <span class="tag">Phác thảo</span>
+          </div>
+          <p class="desc">Chữ Q xanh navy với lưới bản vẽ kỹ thuật, đuôi Q là 3 ô bảng tính xanh lá Excel.</p>
+          <div class="bars">
+            <div class="bar light">
+              <div class="lockup"><img class="jpg" src="./qsheet-concept-1-blueprint-grid.jpg" alt="" />QSheet</div>
+              <div class="sizes">
+                <img class="jpg s32" src="./qsheet-concept-1-blueprint-grid.jpg" alt="" />
+                <img class="jpg s16" src="./qsheet-concept-1-blueprint-grid.jpg" alt="" />
+              </div>
+            </div>
+            <div class="bar dark">
+              <div class="lockup"><img class="jpg" src="./qsheet-concept-1-blueprint-grid.jpg" alt="" />QSheet</div>
+              <div class="sizes">
+                <img class="jpg s20" src="./qsheet-concept-1-blueprint-grid.jpg" alt="" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="hero">
+          <img src="./qsheet-concept-2-structural-mono.jpg" alt="Mẫu 2 Structural Monogram" />
+        </div>
+        <div class="body">
+          <div class="title-row">
+            <h2>Mẫu 2 · Structural Mono</h2>
+            <span class="tag">Phác thảo</span>
+          </div>
+          <p class="desc">Chữ Q bát giác vát góc màu thép đậm, đuôi gạch chéo cam kỹ thuật sắc cạnh kiểu Tekla/CAD.</p>
+          <div class="bars">
+            <div class="bar light">
+              <div class="lockup"><img class="jpg" src="./qsheet-concept-2-structural-mono.jpg" alt="" />QSheet</div>
+              <div class="sizes">
+                <img class="jpg s32" src="./qsheet-concept-2-structural-mono.jpg" alt="" />
+                <img class="jpg s16" src="./qsheet-concept-2-structural-mono.jpg" alt="" />
+              </div>
+            </div>
+            <div class="bar dark">
+              <div class="lockup"><img class="jpg" src="./qsheet-concept-2-structural-mono.jpg" alt="" />QSheet</div>
+              <div class="sizes">
+                <img class="jpg s20" src="./qsheet-concept-2-structural-mono.jpg" alt="" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="hero">
+          <img src="./qsheet-concept-3-scan-icon.jpg" alt="Mẫu 3 Scan Icon" />
+        </div>
+        <div class="body">
+          <div class="title-row">
+            <h2>Mẫu 3 · Scan Frame Icon</h2>
+            <span class="tag">Phác thảo</span>
+          </div>
+          <p class="desc">Icon bo góc nền tối, 4 góc khung quét vùng, chữ Q xanh cyan-ngọc gắn lưới 2×2 bảng tính.</p>
+          <div class="bars">
+            <div class="bar light">
+              <div class="lockup"><img class="jpg" src="./qsheet-concept-3-scan-icon.jpg" alt="" />QSheet</div>
+              <div class="sizes">
+                <img class="jpg s32" src="./qsheet-concept-3-scan-icon.jpg" alt="" />
+                <img class="jpg s16" src="./qsheet-concept-3-scan-icon.jpg" alt="" />
+              </div>
+            </div>
+            <div class="bar dark">
+              <div class="lockup"><img class="jpg" src="./qsheet-concept-3-scan-icon.jpg" alt="" />QSheet</div>
+              <div class="sizes">
+                <img class="jpg s20" src="./qsheet-concept-3-scan-icon.jpg" alt="" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="hero checker">
+          <img src="./qsheet-vector-mark.svg" alt="Mẫu 4 Pure SVG Vector" />
+        </div>
+        <div class="body">
+          <div class="title-row">
+            <h2>Mẫu 4 · Blueprint Squircle</h2>
+            <span class="tag">SVG</span>
+          </div>
+          <p class="desc">Bản SVG nền navy blueprint, chữ Q trắng + cụm 4 ô Excel xanh ngọc.</p>
+          <div class="bars">
+            <div class="bar light">
+              <div class="lockup"><img src="./qsheet-vector-mark.svg" alt="" />QSheet</div>
+              <div class="sizes">
+                <img class="s32" src="./qsheet-vector-mark.svg" alt="" />
+                <img class="s16" src="./qsheet-vector-mark.svg" alt="" />
+              </div>
+            </div>
+            <div class="bar dark">
+              <div class="lockup"><img src="./qsheet-vector-mark.svg" alt="" />QSheet</div>
+              <div class="sizes">
+                <img class="s20" src="./qsheet-vector-mark.svg" alt="" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+</body>
+</html>

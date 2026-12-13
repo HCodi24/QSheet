@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>QSheet — Brand Kit (Chính thức)</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: #f8fafc;
+      color: #0f172a;
+      padding: 32px 24px 56px;
+    }
+    .wrap { max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: 22px; }
+    header { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+    h1 { margin: 0; font-size: 24px; letter-spacing: -0.02em; }
+    .sub { margin: 6px 0 0; color: #64748b; font-size: 14px; }
+    .badge { font-size: 12px; font-weight: 600; padding: 5px 12px; border-radius: 999px; background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
+    .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 20px; }
+    .card.dark { background: #0f172a; border-color: #1e293b; color: #f8fafc; }
+    .label { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: #64748b; margin-bottom: 14px; }
+    .card.dark .label { color: #94a3b8; }
+    .center { display: flex; align-items: center; justify-content: center; padding: 14px 0; }
+    .icon-lg { width: 168px; height: 168px; }
+    .lockup-img { height: 56px; max-width: 100%; }
+    .sizes { display: flex; align-items: flex-end; justify-content: center; gap: 20px; padding: 12px 0; flex-wrap: wrap; }
+    .sz { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11px; color: #64748b; }
+    .swatches { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; }
+    .sw { border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; background: #fff; }
+    .sw-c { height: 54px; }
+    .sw-t { padding: 8px 10px; font-size: 12px; }
+    .sw-t strong { display: block; font-size: 12px; }
+    .sw-t span { color: #64748b; font-family: ui-monospace, monospace; font-size: 11px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>QSheet — Bộ nhận diện chính thức</h1>
+        <p class="sub">Đã xuất đủ SVG gốc, Lockup sáng/tối, PNG 1024×1024 và Windows ICO đa kích thước trong <code>assets/brand/</code>.</p>
+      </div>
+      <span class="badge">Mẫu 4 · Blueprint Squircle</span>
+    </header>
+
+    <div class="row">
+      <div class="card">
+        <div class="label">App Icon (SVG / PNG 1024px)</div>
+        <div class="center">
+          <img class="icon-lg" src="./qsheet-icon.svg" alt="QSheet Icon" />
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="label">Taskbar &amp; Windows ICO Sizes</div>
+        <div class="sizes">
+          <div class="sz"><img src="./qsheet-icon.png" width="96" height="96" alt="" />96px</div>
+          <div class="sz"><img src="./qsheet-icon.png" width="64" height="64" alt="" />64px</div>
+          <div class="sz"><img src="./qsheet-icon.png" width="32" height="32" alt="" />32px</div>
+          <div class="sz"><img src="./qsheet-icon.png" width="24" height="24" alt="" />24px</div>
+          <div class="sz"><img src="./qsheet-icon.png" width="16" height="16" alt="" />16px</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="row">
+      <div class="card">
+        <div class="label">Logo ngang — Nền sáng (Header / Docs)</div>
+        <div class="center">
+          <img class="lockup-img" src="./qsheet-logo-light.svg" alt="QSheet Light Lockup" />
+        </div>
+      </div>
+
+      <div class="card dark">
+        <div class="label">Logo ngang — Nền tối (Dark Mode)</div>
+        <div class="center">
+          <img class="lockup-img" src="./qsheet-logo-dark.svg" alt="QSheet Dark Lockup" />
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="label">Bảng màu đồng bộ cho giao diện QSheet (Tauri v2)</div>
+      <div class="swatches">
+        <div class="sw"><div class="sw-c" style="background:#1E3A8A"></div><div class="sw-t"><strong>Blueprint Primary</strong><span>#1E3A8A</span></div></div>
+        <div class="sw"><div class="sw-c" style="background:#0F172A"></div><div class="sw-t"><strong>Slate Deep</strong><span>#0F172A</span></div></div>
+        <div class="sw"><div class="sw-c" style="background:#10B981"></div><div class="sw-t"><strong>Sheet Emerald</strong><span>#10B981</span></div></div>
+        <div class="sw"><div class="sw-c" style="background:#34D399"></div><div class="sw-t"><strong>Mint Accent</strong><span>#34D399</span></div></div>
+        <div class="sw"><div class="sw-c" style="background:#F8FAFC;border-bottom:1px solid #e2e8f0"></div><div class="sw-t"><strong>Canvas Light</strong><span>#F8FAFC</span></div></div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

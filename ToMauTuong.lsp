@@ -1,0 +1,63 @@
+;; ToMauTuong.lsp - to mau (hatch SOLID) vach tuong
+;; APPLOAD file nay roi go lenh:
+;;   TTV  : bam chon diem trong long vach (hoat dong ca khi tuong ve bang LINE)
+;;   TTVP : quet chon cac polyline kin / region, to mau tung doi tuong
+;; Mau va layer hatch hoi 1 lan dau, nho cho lan sau.
+
+(defun ttv-setup (/ c l)
+  (if (not *ttv-color*) (setq *ttv-color* 8))
+  (if (not *ttv-layer*) (setq *ttv-layer* "HATCH TUONG"))
+  (setq c (getint (strcat "\nMau ACI <" (itoa *ttv-color*) ">: ")))
+  (if c (setq *ttv-color* c))
+  (setq l (getstring T (strcat "\nLayer hatch <" *ttv-layer* ">: ")))
+  (if (/= l "") (setq *ttv-layer* l))
+  (if (not (tblsearch "LAYER" *ttv-layer*))
+    (command "_.-LAYER" "_M" *ttv-layer* "_C" (itoa *ttv-color*) "" "")
+    (command "_.-LAYER" "_C" (itoa *ttv-color*) *ttv-layer* "")
+  )
+)
+
+(defun ttv-begin ()
+  (setq *ttv-old* (list (getvar "CLAYER") (getvar "CECOLOR") (getvar "HPASSOC") (getvar "CMDECHO")))
+  (setvar "CMDECHO" 0)
+  (ttv-setup)
+  (setvar "CLAYER" *ttv-layer*)
+  (setvar "CECOLOR" "BYLAYER")
+  (setvar "HPASSOC" 0)
+  (command "_.UNDO" "_BE")
+)
+
+(defun ttv-end ()
+  (command "_.UNDO" "_E")
+  (setvar "CLAYER" (car *ttv-old*))
+  (setvar "CECOLOR" (cadr *ttv-old*))
+  (setvar "HPASSOC" (caddr *ttv-old*))
+  (setvar "CMDECHO" (cadddr *ttv-old*))
+)
+
+(defun c:TTV (/ p)
+  (ttv-begin)
+  (while (setq p (getpoint "\nChon diem trong vach tuong <Enter de thoat>: "))
+    (command "_.-HATCH" "_P" "SOLID" p "")
+  )
+  (ttv-end)
+  (princ)
+)
+
+(defun c:TTVP (/ ss i)
+  (if (setq ss (ssget '((0 . "LWPOLYLINE,POLYLINE,CIRCLE,REGION,ELLIPSE"))))
+    (progn
+      (ttv-begin)
+      (setq i 0)
+      (repeat (sslength ss)
+        (command "_.-HATCH" "_P" "SOLID" "_S" (ssname ss i) "" "")
+        (setq i (1+ i))
+      )
+      (ttv-end)
+    )
+  )
+  (princ)
+)
+
+(princ "\nDa nap ToMauTuong: TTV (chon diem), TTVP (chon polyline kin).")
+(princ)

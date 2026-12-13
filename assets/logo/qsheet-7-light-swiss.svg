@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <linearGradient id="bg7" x1="24" y1="24" x2="488" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#F1F5F9"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Crisp Swiss light squircle -->
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#bg7)"/>
+  <rect x="27" y="27" width="458" height="458" rx="109" stroke="#CBD5E1" stroke-width="6"/>
+
+  <!-- Ultra-clean architectural drafting grid -->
+  <g stroke="#E2E8F0" stroke-width="2">
+    <line x1="128" y1="60" x2="128" y2="452"/>
+    <line x1="256" y1="60" x2="256" y2="452"/>
+    <line x1="384" y1="60" x2="384" y2="452"/>
+    <line x1="60" y1="128" x2="452" y2="128"/>
+    <line x1="60" y1="256" x2="452" y2="256"/>
+    <line x1="60" y1="384" x2="452" y2="384"/>
+  </g>
+
+  <!-- Swiss drafting crosshairs -->
+  <g stroke="#94A3B8" stroke-width="4" stroke-linecap="round">
+    <line x1="116" y1="128" x2="140" y2="128"/>
+    <line x1="128" y1="116" x2="128" y2="140"/>
+    <line x1="372" y1="128" x2="396" y2="128"/>
+    <line x1="384" y1="116" x2="384" y2="140"/>
+    <line x1="116" y1="384" x2="140" y2="384"/>
+    <line x1="128" y1="372" x2="128" y2="396"/>
+  </g>
+
+  <!-- Bold obsidian Q arc (clean open gap at bottom-right) -->
+  <path
+    d="M366 244
+       A118 118 0 1 0 248 362
+       A118 118 0 0 0 302 349"
+    stroke="#0F172A"
+    stroke-width="48"
+    stroke-linecap="butt"
+  />
+
+  <!-- Vermilion-orange precision caliper / dimension slash -->
+  <line x1="262" y1="262" x2="366" y2="366" stroke="#F97316" stroke-width="40" stroke-linecap="round"/>
+
+  <!-- Emerald spreadsheet datum cell at corner -->
+  <rect x="348" y="348" width="68" height="68" rx="16" fill="#10B981"/>
+  <rect x="366" y="366" width="32" height="12" rx="4" fill="#FFFFFF" fill-opacity="0.9"/>
+  <rect x="366" y="386" width="20" height="12" rx="4" fill="#FFFFFF" fill-opacity="0.65"/>
+</svg>
