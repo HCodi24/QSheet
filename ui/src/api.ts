@@ -184,6 +184,16 @@ export async function renderPdfPage(
   return invoke<PdfPageData>("render_pdf_page", { path, index, longSide });
 }
 
+/** The lines of the open drawing inside a window of it; null in the browser demo. */
+export async function viewDwg(
+  path: string,
+  window_: [number, number, number, number],
+  pixel: number
+): Promise<DwgPayload["segments"] | null> {
+  if (!isTauriRuntime() || path.startsWith("DEMO://")) return null;
+  return invoke<DwgPayload["segments"]>("dwg_view", { path, window: window_, pixel });
+}
+
 export async function readDwgFile(path: string): Promise<DwgPayload> {
   if (!isTauriRuntime() || path.startsWith("DEMO://")) {
     // Clean sample DWG wireframe for browser preview

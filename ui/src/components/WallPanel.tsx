@@ -3,11 +3,11 @@ import {
   CheckCircle2,
   DoorOpen,
   FileSpreadsheet,
-  Loader2,
   Pentagon,
   Ruler,
 } from "lucide-react";
 import type { ExportDoorsResult, WallMeasureResult } from "../types";
+import { QSheetSpinner } from "./QSheetLoader";
 
 interface WallPanelProps {
   hasPdf: boolean;
@@ -87,7 +87,7 @@ export function WallPanel({
           onClick={onExportDoors}
           className="w-full inline-flex items-center justify-center gap-2 h-9 px-4 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white transition cursor-pointer disabled:cursor-default"
         >
-          {exportingDoors ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileSpreadsheet className="w-3.5 h-3.5" />}
+          {exportingDoors ? <QSheetSpinner className="w-3.5 h-3.5" /> : <FileSpreadsheet className="w-3.5 h-3.5" />}
           {exportingDoors ? "Đang đọc thẻ cửa…" : "Xuất Excel data cửa…"}
         </button>
 
@@ -153,7 +153,7 @@ export function WallPanel({
             onClick={onMeasureWholePage}
             className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg text-xs font-semibold bg-[#1E3A8A] hover:bg-[#172e6e] disabled:opacity-40 text-white transition cursor-pointer disabled:cursor-default"
           >
-            {measuringWalls ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Ruler className="w-3.5 h-3.5" />}
+            {measuringWalls ? <QSheetSpinner className="w-3.5 h-3.5" /> : <Ruler className="w-3.5 h-3.5" />}
             Đo toàn trang
           </button>
           <button

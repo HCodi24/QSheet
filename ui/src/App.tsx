@@ -18,6 +18,8 @@ import {
 } from "./api";
 import { BeamPanel } from "./components/BeamPanel";
 import { DrawingCanvas } from "./components/DrawingCanvas";
+import { LeftSidebar, type SidebarTab } from "./components/LeftSidebar";
+import { SettingsModal } from "./components/SettingsModal";
 import { TopBar } from "./components/TopBar";
 import { WallPanel } from "./components/WallPanel";
 import type {
@@ -31,12 +33,12 @@ import type {
   WallMeasureResult,
 } from "./types";
 
-type SidebarTab = "beam" | "wall" | "dwg";
-
 export default function App() {
   const isNative = isTauriRuntime();
   const [dark, setDark] = useState(false);
   const [tab, setTab] = useState<SidebarTab>("beam");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pdfLongSide, setPdfLongSide] = useState(2400);
 
   // Document & Viewport state
   const [doc, setDoc] = useState<ActiveDoc>({ kind: "none" });
@@ -115,14 +117,14 @@ export default function App() {
       setFitSignal((v) => v + 1);
       if (tab === "dwg") setTab("beam");
 
-      const page = await renderPdfPage(path, 0, 2400);
+      const page = await renderPdfPage(path, 0, pdfLongSide);
       setPdfDataUrl(page.dataUrl);
     } catch (e) {
       setBeamError(String(e));
     } finally {
       setLoadingDoc(false);
     }
-  }, [tab]);
+  }, [tab, pdfLongSide]);
 
   const handleOpenPdf = useCallback(async () => {
     const path = await pickPdfFile();
@@ -169,7 +171,7 @@ export default function App() {
       setDrawingRegion(false);
       setHighlightSpot(null);
       try {
-        const page = await renderPdfPage(doc.info.path, nextIndex, 2400);
+        const page = await renderPdfPage(doc.info.path, nextIndex, pdfLongSide);
         setPdfDataUrl(page.dataUrl);
       } catch (e) {
         setBeamError(String(e));
@@ -177,7 +179,24 @@ export default function App() {
         setLoadingDoc(false);
       }
     },
-    [doc]
+    [doc, pdfLongSide]
+  );
+
+  const handleChangePdfLongSide = useCallback(
+    async (nextLongSide: number) => {
+      setPdfLongSide(nextLongSide);
+      if (doc.kind !== "pdf") return;
+      setLoadingDoc(true);
+      try {
+        const page = await renderPdfPage(doc.info.path, pageIndex, nextLongSide);
+        setPdfDataUrl(page.dataUrl);
+      } catch (e) {
+        setBeamError(String(e));
+      } finally {
+        setLoadingDoc(false);
+      }
+    },
+    [doc, pageIndex]
   );
 
   const runBeamScan = useCallback(
@@ -308,20 +327,19 @@ export default function App() {
   const pageCount = hasPdf ? doc.info.pageCount : 0;
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-hidden">
+    <div className="h-screen w-screen flex flex-col bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 overflow-hidden">
       <TopBar
         doc={doc}
         pageIndex={pageIndex}
         zoom={zoom}
         drawingRegion={drawingRegion}
-        dark={dark}
         isNative={isNative}
         loading={loadingDoc}
         onOpenPdf={handleOpenPdf}
         onOpenDwg={handleOpenDwg}
         onChangePage={handleChangePage}
-        onZoomIn={() => setZoom((z) => Math.min(8, z * 1.25))}
-        onZoomOut={() => setZoom((z) => Math.max(0.25, z / 1.25))}
+        onZoomIn={() => setZoom((z) => z * 1.25)}
+        onZoomOut={() => setZoom((z) => Math.max(1e-4, z / 1.25))}
         onFitView={() => {
           setZoom(1);
           setFitSignal((v) => v + 1);
@@ -334,12 +352,23 @@ export default function App() {
             startRegionFor(tab === "wall" ? "wall" : "beam");
           }
         }}
-        onToggleTheme={() => setDark((d) => !d)}
       />
 
       <main className="flex-1 flex min-h-0 overflow-hidden">
-        {/* Interactive Blueprint / CAD Canvas */}
-        <DrawingCanvas
+        {/* Left Activity Rail */}
+        <LeftSidebar
+          activeTab={tab}
+          hasDwg={doc.kind === "dwg"}
+          dwgLayerCount={doc.kind === "dwg" ? doc.data.layers.length : 0}
+          settingsOpen={settingsOpen}
+          onSelectTab={setTab}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+
+        {/* Workspace Frame with rounded inner top-left corner */}
+        <div className="flex-1 flex min-w-0 min-h-0 overflow-hidden rounded-tl-xl border-t border-l border-slate-900/[0.08] dark:border-white/[0.08] bg-slate-50 dark:bg-slate-950">
+          {/* Interactive Blueprint / CAD Canvas */}
+          <DrawingCanvas
           doc={doc}
           pdfDataUrl={pdfDataUrl}
           loading={loadingDoc}
@@ -365,49 +394,33 @@ export default function App() {
         />
 
         {/* Right Inspector Panel */}
-        <aside className="w-[368px] shrink-0 flex flex-col bg-slate-50 dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 min-h-0">
-          {/* Segmented Tabs */}
-          <div className="p-3 pb-2 border-b border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900">
-            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80">
-              <button
-                type="button"
-                onClick={() => setTab("beam")}
-                className={`inline-flex items-center justify-center gap-1.5 h-8 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                  tab === "beam"
-                    ? "bg-white dark:bg-slate-900 text-[#1E3A8A] dark:text-emerald-400 shadow-xs"
-                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
-                }`}
-              >
-                <LayoutGrid className="w-3.5 h-3.5" />
-                Thép Dầm
-              </button>
-              <button
-                type="button"
-                onClick={() => setTab("wall")}
-                className={`inline-flex items-center justify-center gap-1.5 h-8 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                  tab === "wall"
-                    ? "bg-white dark:bg-slate-900 text-[#1E3A8A] dark:text-emerald-400 shadow-xs"
-                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
-                }`}
-              >
-                <Ruler className="w-3.5 h-3.5" />
-                Tường &amp; Cửa
-              </button>
+        <aside className="w-[368px] shrink-0 flex flex-col bg-slate-50 dark:bg-slate-900 border-l border-slate-900/[0.08] dark:border-white/[0.08] min-h-0">
+          {/* Active Section Header */}
+          <div className="h-10 shrink-0 px-4 flex items-center justify-between border-b border-slate-900/[0.08] dark:border-white/[0.08] bg-white dark:bg-slate-900">
+            <div className="flex items-center gap-2 text-[13px] font-semibold text-slate-900 dark:text-slate-100">
+              {tab === "beam" && (
+                <>
+                  <LayoutGrid className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" strokeWidth={1.5} />
+                  <span>Thép dầm</span>
+                </>
+              )}
+              {tab === "wall" && (
+                <>
+                  <Ruler className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" strokeWidth={1.5} />
+                  <span>Tường &amp; Cửa</span>
+                </>
+              )}
+              {tab === "dwg" && (
+                <>
+                  <Layers className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" strokeWidth={1.5} />
+                  <span>Layer DWG</span>
+                </>
+              )}
             </div>
-
-            {doc.kind === "dwg" && (
-              <button
-                type="button"
-                onClick={() => setTab("dwg")}
-                className={`mt-1.5 w-full inline-flex items-center justify-center gap-1.5 h-8 rounded-lg text-xs font-semibold transition cursor-pointer border ${
-                  tab === "dwg"
-                    ? "bg-[#1E3A8A] text-white border-[#1E3A8A]"
-                    : "bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700"
-                }`}
-              >
-                <Layers className="w-3.5 h-3.5" />
-                Lớp bản vẽ DWG ({doc.data.layers.length})
-              </button>
+            {tab === "dwg" && doc.kind === "dwg" && (
+              <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                {doc.data.layers.length} lớp
+              </span>
             )}
           </div>
 
@@ -475,63 +488,99 @@ export default function App() {
               />
             )}
 
-            {tab === "dwg" && doc.kind === "dwg" && (
-              <div className="p-4 space-y-3">
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-3.5">
-                  <div className="flex items-center justify-between mb-2">
-                    <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                      Quản lý Layer DWG
-                    </h2>
+            {tab === "dwg" && (
+              doc.kind === "dwg" ? (
+                <div className="p-4 space-y-3">
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-3.5">
+                    <div className="flex items-center justify-between mb-2">
+                      <h2 className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                        Quản lý Layer DWG
+                      </h2>
+                      <button
+                        type="button"
+                        onClick={() => setHiddenLayers(new Set())}
+                        className="text-xs font-medium text-[#1E3A8A] dark:text-[#60a5fa] hover:underline cursor-pointer"
+                      >
+                        Hiện tất cả
+                      </button>
+                    </div>
+                    <div className="space-y-1 max-h-[420px] overflow-y-auto pr-1">
+                      {doc.data.layers.map((layerName, idx) => {
+                        const hidden = hiddenLayers.has(idx);
+                        return (
+                          <button
+                            key={`${idx}-${layerName}`}
+                            type="button"
+                            onClick={() =>
+                              setHiddenLayers((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(idx)) next.delete(idx);
+                                else next.add(idx);
+                                return next;
+                              })
+                            }
+                            className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition-colors cursor-pointer ${
+                              hidden
+                                ? "opacity-45 bg-slate-100 dark:bg-slate-800/40"
+                                : "bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/80 dark:hover:bg-slate-800"
+                            }`}
+                          >
+                            <span className="font-mono truncate">{layerName}</span>
+                            {hidden ? (
+                              <EyeOff className="w-4 h-4 text-slate-400 shrink-0" strokeWidth={1.5} />
+                            ) : (
+                              <Eye className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" strokeWidth={1.5} />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {doc.data.missing.length > 0 && (
+                      <p className="mt-3 text-xs text-amber-600 dark:text-amber-400">
+                        Thiếu xref: {doc.data.missing.join(", ")}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="p-4">
+                  <div className="rounded-xl border border-slate-900/[0.08] dark:border-white/[0.08] bg-white dark:bg-slate-900/60 p-5 text-center space-y-3">
+                    <div className="w-9 h-9 mx-auto rounded-lg bg-slate-100 dark:bg-slate-800 grid place-items-center text-slate-500 dark:text-slate-400">
+                      <Layers className="w-4 h-4" strokeWidth={1.5} />
+                    </div>
+                    <div className="space-y-1">
+                      <p className="text-[13px] font-medium text-slate-900 dark:text-slate-100">
+                        Chưa mở bản vẽ DWG
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Mở tệp DWG để xem và bật tắt từng lớp bản vẽ
+                      </p>
+                    </div>
                     <button
                       type="button"
-                      onClick={() => setHiddenLayers(new Set())}
-                      className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+                      onClick={handleOpenDwg}
+                      className="inline-flex items-center justify-center h-8 px-3 rounded-lg text-xs font-medium bg-[#1E3A8A] text-white hover:bg-[#1e3a8a]/90 dark:bg-[#2563eb] dark:hover:bg-[#1d4ed8] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A]/40 dark:focus-visible:ring-[#3b82f6]/50"
                     >
-                      Hiện tất cả
+                      Mở DWG
                     </button>
                   </div>
-                  <div className="space-y-1 max-h-[420px] overflow-y-auto pr-1">
-                    {doc.data.layers.map((layerName, idx) => {
-                      const hidden = hiddenLayers.has(idx);
-                      return (
-                        <button
-                          key={`${idx}-${layerName}`}
-                          type="button"
-                          onClick={() =>
-                            setHiddenLayers((prev) => {
-                              const next = new Set(prev);
-                              if (next.has(idx)) next.delete(idx);
-                              else next.add(idx);
-                              return next;
-                            })
-                          }
-                          className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition cursor-pointer ${
-                            hidden
-                              ? "opacity-45 bg-slate-100 dark:bg-slate-800/40"
-                              : "bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/80 dark:hover:bg-slate-800"
-                          }`}
-                        >
-                          <span className="font-mono truncate">{layerName}</span>
-                          {hidden ? (
-                            <EyeOff className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                          ) : (
-                            <Eye className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  {doc.data.missing.length > 0 && (
-                    <p className="mt-3 text-[11px] text-amber-600 dark:text-amber-400">
-                      Thiếu xref: {doc.data.missing.join(", ")}
-                    </p>
-                  )}
                 </div>
-              </div>
+              )
             )}
           </div>
         </aside>
+        </div>
       </main>
+
+      <SettingsModal
+        open={settingsOpen}
+        dark={dark}
+        isNative={isNative}
+        pdfLongSide={pdfLongSide}
+        onClose={() => setSettingsOpen(false)}
+        onChangeDark={setDark}
+        onChangePdfLongSide={handleChangePdfLongSide}
+      />
     </div>
   );
 }

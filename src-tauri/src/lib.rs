@@ -8,6 +8,8 @@ use tool_excel::core::{dwg, pdf, thongKeDam, thongKeTuong};
 
 struct AppState {
     pdf_renderer: Mutex<pdf::Renderer>,
+    /// The open DWG, by path: far too large to hand to the window whole.
+    drawing: Mutex<Option<(String, dwg::Drawing)>>,
 }
 
 #[derive(Serialize)]
@@ -167,47 +169,69 @@ fn render_pdf_page(
     })
 }
 
-#[tauri::command]
-fn read_dwg_file(path: String, max_segments: Option<usize>) -> Result<DwgPayloadDto, String> {
+#[tauri::command(async)]
+fn read_dwg_file(
+    path: String,
+    max_segments: Option<usize>,
+    state: State<'_, AppState>,
+) -> Result<DwgPayloadDto, String> {
     let pb = PathBuf::from(&path);
     let drawing = dwg::read(&pb)?;
     let total_segments = drawing.segments.len();
     let cap = max_segments.unwrap_or(120_000).min(total_segments);
-    let segments = drawing
-        .segments
-        .into_iter()
-        .take(cap)
-        .map(|s| DwgSegmentDto {
-            from: s.from,
-            to: s.to,
-            layer: s.layer,
-            gap: s.gap,
-        })
-        .collect();
+    let segments = drawing.segments[..cap].iter().map(segment_dto).collect();
     let labels = drawing
         .labels
-        .into_iter()
+        .iter()
         .take(8_000)
         .map(|l| DwgLabelDto {
             at: l.at,
             height: l.height,
             rotation: l.rotation,
-            text: l.text,
+            text: l.text.clone(),
             layer: l.layer,
         })
         .collect();
-    Ok(DwgPayloadDto {
+    let payload = DwgPayloadDto {
         name: file_name(&pb),
-        path,
+        path: path.clone(),
         bounds: drawing.bounds,
-        layers: drawing.layers,
+        layers: drawing.layers.clone(),
         total_segments,
         segments,
         labels,
         skipped: drawing.skipped,
         truncated: drawing.truncated || cap < total_segments,
-        missing: drawing.missing,
-    })
+        missing: drawing.missing.clone(),
+    };
+    *state.drawing.lock().map_err(|e| e.to_string())? = Some((path, drawing));
+    Ok(payload)
+}
+
+fn segment_dto(s: &dwg::Segment) -> DwgSegmentDto {
+    DwgSegmentDto {
+        from: s.from,
+        to: s.to,
+        layer: s.layer,
+        gap: s.gap,
+    }
+}
+
+/// The lines of the open drawing inside `window`, down to those one `pixel` long.
+#[tauri::command(async)]
+fn dwg_view(
+    path: String,
+    window: [f32; 4],
+    pixel: f32,
+    state: State<'_, AppState>,
+) -> Result<Vec<DwgSegmentDto>, String> {
+    let held = state.drawing.lock().map_err(|e| e.to_string())?;
+    match held.as_ref() {
+        Some((open, drawing)) if *open == path => Ok(dwg::visible(&drawing.segments, window, pixel, 120_000)
+            .map(segment_dto)
+            .collect()),
+        _ => Err("Bản vẽ này không còn mở".into()),
+    }
 }
 
 #[tauri::command]
@@ -367,11 +391,13 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
             pdf_renderer: Mutex::new(pdf::Renderer::default()),
+            drawing: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
             open_pdf_info,
             render_pdf_page,
             read_dwg_file,
+            dwg_view,
             scan_beam_codes,
             list_beam_columns,
             check_schedule_columns,

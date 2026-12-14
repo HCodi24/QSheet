@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --color-blueprint: #1e3a8a;
@@ -10,6 +11,12 @@
 }
 
 @layer base {
+  html {
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
   html,
   body,
   #root {
@@ -44,4 +51,116 @@
 }
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.55);
+}
+
+@keyframes menu-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-menu-enter {
+  animation: menu-enter 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* QSheet signature blueprint-to-sheet loader animations */
+@keyframes qsheet-orbit {
+  from {
+    transform: rotate(-90deg);
+  }
+  to {
+    transform: rotate(270deg);
+  }
+}
+
+@keyframes qsheet-sweep {
+  0%,
+  100% {
+    stroke-dashoffset: 70;
+  }
+  50% {
+    stroke-dashoffset: 34;
+  }
+}
+
+@keyframes qsheet-node-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+@keyframes qsheet-cell-wave {
+  0%,
+  70%,
+  100% {
+    opacity: 0.24;
+  }
+  30% {
+    opacity: 1;
+  }
+}
+
+.qsheet-loader-arc {
+  stroke-dasharray: 94.25;
+  stroke-dashoffset: 68;
+  transform-origin: 29px 29px;
+  animation:
+    qsheet-orbit 1.4s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite,
+    qsheet-sweep 1.4s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+.qsheet-loader-node {
+  animation: qsheet-node-pulse 1.4s ease-in-out infinite;
+}
+
+.qsheet-loader-cell {
+  opacity: 0.24;
+  animation: qsheet-cell-wave 1.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+.qsheet-loader-c1 {
+  animation-delay: 0ms;
+}
+.qsheet-loader-c2 {
+  animation-delay: 160ms;
+}
+.qsheet-loader-c3 {
+  animation-delay: 320ms;
+}
+.qsheet-loader-c4 {
+  animation-delay: 480ms;
+}
+
+.qsheet-spinner-arc {
+  stroke-dasharray: 20 26;
+  transform-origin: 11px 11px;
+  animation: qsheet-orbit 0.9s linear infinite;
+}
+
+.qsheet-spinner-cell {
+  animation: qsheet-node-pulse 0.9s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qsheet-loader-arc,
+  .qsheet-loader-node,
+  .qsheet-loader-cell,
+  .qsheet-spinner-arc,
+  .qsheet-spinner-cell {
+    animation: none;
+  }
+  .qsheet-loader-arc {
+    stroke-dashoffset: 42;
+  }
+  .qsheet-loader-cell {
+    opacity: 0.85;
+  }
 }

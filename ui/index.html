@@ -7,7 +7,12 @@
     <title>QSheet — Bóc tách bản vẽ &amp; Thống kê Excel</title>
   </head>
   <body class="antialiased selection:bg-emerald-500/20 selection:text-emerald-900">
-    <div id="root"></div>
+    <div id="root">
+      <div style="height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;font-family:'Segoe UI',system-ui,sans-serif;color:#475569;">
+        <img src="/qsheet-loader.svg" alt="QSheet đang khởi động" width="64" height="64" />
+        <span style="font-size:12px;font-weight:500;">Đang khởi động QSheet…</span>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

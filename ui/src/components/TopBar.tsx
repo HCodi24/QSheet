@@ -1,24 +1,22 @@
+import { useEffect, useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
   Compass,
-  FileSpreadsheet,
   FileText,
   Maximize2,
-  Moon,
   Pentagon,
-  Sun,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
 import type { ActiveDoc } from "../types";
+import { WindowControls } from "./WindowControls";
 
 interface TopBarProps {
   doc: ActiveDoc;
   pageIndex: number;
   zoom: number;
   drawingRegion: boolean;
-  dark: boolean;
   isNative: boolean;
   loading: boolean;
   onOpenPdf: () => void;
@@ -28,15 +26,20 @@ interface TopBarProps {
   onZoomOut: () => void;
   onFitView: () => void;
   onToggleRegion: () => void;
-  onToggleTheme: () => void;
 }
+
+const FOCUS_RING =
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A]/40 dark:focus-visible:ring-[#3b82f6]/50";
+
+const MOTION_COLORS = "transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]";
+
+const TRACK_ICON_BTN = `w-6 h-6 grid place-items-center rounded text-slate-600 dark:text-slate-300 hover:bg-white hover:text-slate-900 dark:hover:bg-slate-700/80 dark:hover:text-slate-100 disabled:opacity-35 cursor-pointer disabled:cursor-default ${MOTION_COLORS} ${FOCUS_RING}`;
 
 export function TopBar({
   doc,
   pageIndex,
   zoom,
   drawingRegion,
-  dark,
   isNative,
   loading,
   onOpenPdf,
@@ -46,8 +49,28 @@ export function TopBar({
   onZoomOut,
   onFitView,
   onToggleRegion,
-  onToggleTheme,
 }: TopBarProps) {
+  const [fileMenuOpen, setFileMenuOpen] = useState(false);
+  const fileMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!fileMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (!fileMenuRef.current?.contains(e.target as Node)) {
+        setFileMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFileMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [fileMenuOpen]);
+
   const isPdf = doc.kind === "pdf";
   const pageCount = isPdf ? doc.info.pageCount : 0;
   const activeName =
@@ -58,157 +81,204 @@ export function TopBar({
       : null;
 
   return (
-    <header className="h-[52px] shrink-0 flex items-center justify-between gap-3 px-3.5 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 select-none z-20">
-      {/* Brand + Open File Controls */}
-      <div className="flex items-center gap-3 min-w-0">
-        <div className="flex items-center gap-2.5 pr-3 border-r border-slate-200 dark:border-slate-800">
+    <header className="relative h-10 shrink-0 flex items-center justify-between gap-3 px-3 bg-white dark:bg-slate-900 select-none z-20">
+      {/* Frameless window drag & double-click maximize layer */}
+      {isNative && (
+        <div
+          className="absolute inset-0 z-0"
+          data-tauri-drag-region
+        />
+      )}
+
+      {/* Left: Brand, File menu, Active document */}
+      <div className="relative z-10 flex-1 min-w-0 flex items-center gap-2 pointer-events-none">
+        <div className="flex items-center gap-2 pr-3 border-r border-slate-900/[0.08] dark:border-white/[0.08] shrink-0">
           <img
             src="/qsheet-icon.svg"
             alt="QSheet"
-            className="w-7 h-7 rounded-md shrink-0"
+            className="w-5 h-5 rounded shrink-0"
           />
-          <div className="leading-none">
-            <div className="text-[15px] font-extrabold tracking-tight text-slate-900 dark:text-slate-50">
-              Q<span className="text-[#1E3A8A] dark:text-emerald-400">Sheet</span>
-            </div>
-            <div className="text-[10px] font-medium text-slate-400 tracking-wide">
-              {isNative ? "DESKTOP" : "PREVIEW"}
-            </div>
-          </div>
+          <span className="text-sm font-semibold leading-none text-slate-900 dark:text-slate-100">
+            QSheet
+          </span>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div ref={fileMenuRef} className="relative pointer-events-auto shrink-0">
           <button
             type="button"
-            onClick={onOpenPdf}
-            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-semibold bg-[#1E3A8A] hover:bg-[#172e6e] active:scale-[0.99] text-white transition cursor-pointer shadow-xs"
+            aria-haspopup="menu"
+            aria-expanded={fileMenuOpen}
+            onClick={() => setFileMenuOpen((v) => !v)}
+            className={`inline-flex items-center h-7 px-2 rounded-md text-[13px] font-medium cursor-pointer ${MOTION_COLORS} ${FOCUS_RING} ${
+              fileMenuOpen
+                ? "bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+            }`}
           >
-            <FileText className="w-3.5 h-3.5" />
-            Mở PDF
+            File
           </button>
-          <button
-            type="button"
-            onClick={onOpenDwg}
-            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer"
-          >
-            <Compass className="w-3.5 h-3.5" />
-            Mở DWG
-          </button>
+
+          {fileMenuOpen && (
+            <div
+              role="menu"
+              className="animate-menu-enter absolute left-0 top-full mt-1 w-48 p-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-900/[0.08] dark:border-white/[0.08] shadow-[0_8px_24px_rgba(0,0,0,0.06)] dark:shadow-none z-50"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setFileMenuOpen(false);
+                  onOpenPdf();
+                }}
+                className={`w-full h-8 flex items-center gap-2 px-2 rounded text-[13px] font-normal text-slate-700 dark:text-slate-200 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-slate-100 cursor-pointer text-left ${MOTION_COLORS} ${FOCUS_RING}`}
+              >
+                <FileText className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" strokeWidth={1.5} />
+                Mở PDF
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setFileMenuOpen(false);
+                  onOpenDwg();
+                }}
+                className={`w-full h-8 flex items-center gap-2 px-2 rounded text-[13px] font-normal text-slate-700 dark:text-slate-200 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-slate-100 cursor-pointer text-left ${MOTION_COLORS} ${FOCUS_RING}`}
+              >
+                <Compass className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" strokeWidth={1.5} />
+                Mở DWG
+              </button>
+            </div>
+          )}
         </div>
 
         {activeName && (
           <div
             title={activeName}
-            className="hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/70 max-w-[260px]"
+            className="pointer-events-auto hidden lg:flex items-center gap-2 h-7 px-2 rounded-md text-slate-600 dark:text-slate-300 max-w-[240px] min-w-0"
           >
-            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-            <span className="text-xs font-medium text-slate-700 dark:text-slate-200 truncate">
+            {isPdf ? (
+              <FileText className="w-4 h-4 text-slate-400 dark:text-slate-500 shrink-0" strokeWidth={1.5} />
+            ) : (
+              <Compass className="w-4 h-4 text-slate-400 dark:text-slate-500 shrink-0" strokeWidth={1.5} />
+            )}
+            <span className="text-xs font-normal truncate">
               {activeName}
             </span>
           </div>
         )}
       </div>
 
-      {/* Center: Page Navigation & Zoom */}
-      <div className="flex items-center gap-2">
+      {/* Center: Page Navigation & Zoom instrumentation */}
+      <div className="relative z-10 shrink-0 flex items-center gap-2">
         {isPdf && (
-          <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 rounded-lg p-0.5 border border-slate-200/80 dark:border-slate-700">
+          <div className="h-7 flex items-center gap-0.5 p-0.5 rounded-md bg-slate-100/80 dark:bg-slate-800/80 ring-1 ring-inset ring-slate-900/[0.07] dark:ring-white/[0.08]">
             <button
               type="button"
               disabled={pageIndex <= 0 || loading}
               onClick={() => onChangePage(pageIndex - 1)}
-              className="w-7 h-7 grid place-items-center rounded-md text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 disabled:opacity-35 transition cursor-pointer disabled:cursor-default"
+              className={TRACK_ICON_BTN}
+              aria-label="Trang trước"
               title="Trang trước"
             >
-              <ChevronLeft className="w-4 h-4" />
+              <ChevronLeft className="w-4 h-4" strokeWidth={1.5} />
             </button>
-            <div className="flex items-center gap-1 px-1.5 text-xs font-mono tabular-nums text-slate-700 dark:text-slate-200">
+            <div className="flex items-center gap-1 px-1 text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300">
               <input
                 type="number"
                 min={1}
                 max={pageCount}
                 value={pageIndex + 1}
+                aria-label="Số trang hiện tại"
                 onChange={(e) => {
                   const n = Number(e.target.value);
                   if (Number.isFinite(n) && n >= 1 && n <= pageCount) {
                     onChangePage(n - 1);
                   }
                 }}
-                className="w-11 h-6 text-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+                className={`w-9 h-5 text-center bg-white dark:bg-slate-900 ring-1 ring-inset ring-slate-900/[0.08] dark:ring-white/[0.1] rounded text-xs font-medium text-slate-900 dark:text-slate-100 ${FOCUS_RING}`}
               />
-              <span className="text-slate-400">/ {pageCount}</span>
+              <span className="text-slate-400 dark:text-slate-500">/ {pageCount}</span>
             </div>
             <button
               type="button"
               disabled={pageIndex >= pageCount - 1 || loading}
               onClick={() => onChangePage(pageIndex + 1)}
-              className="w-7 h-7 grid place-items-center rounded-md text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 disabled:opacity-35 transition cursor-pointer disabled:cursor-default"
-              title="Trang tiếp"
+              className={TRACK_ICON_BTN}
+              aria-label="Trang sau"
+              title="Trang sau"
             >
-              <ChevronRight className="w-4 h-4" />
+              <ChevronRight className="w-4 h-4" strokeWidth={1.5} />
             </button>
           </div>
         )}
 
         {doc.kind !== "none" && (
-          <div className="flex items-center gap-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg p-0.5 border border-slate-200/80 dark:border-slate-700">
+          <div className="h-7 flex items-center gap-0.5 p-0.5 rounded-md bg-slate-100/80 dark:bg-slate-800/80 ring-1 ring-inset ring-slate-900/[0.07] dark:ring-white/[0.08]">
             <button
               type="button"
               onClick={onZoomOut}
-              className="w-7 h-7 grid place-items-center rounded-md text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 transition cursor-pointer"
+              className={TRACK_ICON_BTN}
+              aria-label="Thu nhỏ"
               title="Thu nhỏ"
             >
-              <ZoomOut className="w-3.5 h-3.5" />
+              <ZoomOut className="w-4 h-4" strokeWidth={1.5} />
             </button>
-            <span className="px-2 text-xs font-mono tabular-nums font-medium text-slate-700 dark:text-slate-200 min-w-[52px] text-center">
-              {Math.round(zoom * 100)}%
+            <span className="min-w-12 px-1.5 whitespace-nowrap text-center text-xs font-mono tabular-nums font-medium text-slate-700 dark:text-slate-200">
+              {zoom * 100 >= 1
+                ? `${Math.round(zoom * 100)}%`
+                : `${(zoom * 100).toFixed(1)}%`}
             </span>
             <button
               type="button"
               onClick={onZoomIn}
-              className="w-7 h-7 grid place-items-center rounded-md text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 transition cursor-pointer"
+              className={TRACK_ICON_BTN}
+              aria-label="Phóng to"
               title="Phóng to"
             >
-              <ZoomIn className="w-3.5 h-3.5" />
+              <ZoomIn className="w-4 h-4" strokeWidth={1.5} />
             </button>
             <button
               type="button"
               onClick={onFitView}
-              className="w-7 h-7 grid place-items-center rounded-md text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 transition cursor-pointer"
-              title="Vừa khung nhìn"
+              className={TRACK_ICON_BTN}
+              aria-label="Vừa khung"
+              title="Vừa khung"
             >
-              <Maximize2 className="w-3.5 h-3.5" />
+              <Maximize2 className="w-4 h-4" strokeWidth={1.5} />
             </button>
           </div>
         )}
       </div>
 
-      {/* Right: Region Tool + Theme Toggle */}
-      <div className="flex items-center gap-2">
+      {/* Right: Region Tool & Window Controls */}
+      <div className="relative z-10 flex-1 flex items-center justify-end gap-2">
         {isPdf && (
           <button
             type="button"
             onClick={onToggleRegion}
-            className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-semibold transition cursor-pointer border ${
+            className={`inline-flex items-center gap-2 h-7 px-2.5 rounded-md text-xs font-medium cursor-pointer ${MOTION_COLORS} ${FOCUS_RING} ${
               drawingRegion
-                ? "bg-emerald-500 text-white border-emerald-600 shadow-xs"
-                : "bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700"
+                ? "bg-[#1E3A8A] text-white dark:bg-[#2563eb] dark:text-white"
+                : "text-slate-600 dark:text-slate-300 bg-slate-100/80 dark:bg-slate-800/80 ring-1 ring-inset ring-slate-900/[0.07] dark:ring-white/[0.08] hover:bg-slate-200/70 hover:text-slate-900 dark:hover:bg-slate-700/80 dark:hover:text-slate-100"
             }`}
             title="Chấm đa giác khoanh vùng trên bản vẽ"
           >
-            <Pentagon className="w-3.5 h-3.5" />
-            {drawingRegion ? "Đang vẽ vùng…" : "Khoanh vùng"}
+            <Pentagon className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+            {drawingRegion ? "Đang vẽ vùng" : "Khoanh vùng"}
           </button>
         )}
 
-        <button
-          type="button"
-          onClick={onToggleTheme}
-          className="w-8 h-8 grid place-items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition cursor-pointer"
-          title={dark ? "Chuyển nền sáng" : "Chuyển nền tối"}
-        >
-          {dark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
-        </button>
+        {isNative && (
+          <div
+            className={`flex items-center ${
+              isPdf
+                ? "pl-3 ml-1 h-4 border-l border-slate-900/[0.08] dark:border-white/[0.08]"
+                : ""
+            }`}
+          >
+            <WindowControls />
+          </div>
+        )}
       </div>
     </header>
   );

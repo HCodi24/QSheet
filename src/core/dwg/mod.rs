@@ -55,6 +55,29 @@ pub fn length_sq(s: &Segment) -> f32 {
     (s.to[0] - s.from[0]).powi(2) + (s.to[1] - s.from[1]).powi(2)
 }
 
+/// The lines to draw for a view: those crossing `window` (left, bottom, right, top) and at least
+/// `pixel` long, longest first, at most `limit`. Hatching closer than three pixels is left out.
+/// `segments` must be sorted longest first, as `read` leaves them.
+pub fn visible(
+    segments: &[Segment],
+    window: [f32; 4],
+    pixel: f32,
+    limit: usize,
+) -> impl Iterator<Item = &Segment> {
+    let [left, bottom, right, top] = window;
+    segments
+        .iter()
+        .take_while(move |s| length_sq(s) >= pixel * pixel)
+        .filter(move |s| {
+            (s.gap == 0.0 || s.gap >= 3.0 * pixel)
+                && s.from[0].max(s.to[0]) >= left
+                && s.from[0].min(s.to[0]) <= right
+                && s.from[1].max(s.to[1]) >= bottom
+                && s.from[1].min(s.to[1]) <= top
+        })
+        .take(limit)
+}
+
 pub fn read(path: &Path) -> Result<Drawing, String> {
     let document = DwgReader::from_file(path)
         .and_then(|mut reader| reader.read())
@@ -95,6 +118,14 @@ pub fn read(path: &Path) -> Result<Drawing, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_view_keeps_short_lines_near_it_only() {
+        let line = |x: f32, length: f32| Segment { from: [x, 0.0], to: [x + length, 0.0], layer: 0, gap: 0.0 };
+        let segments = [line(1000.0, 500.0), line(0.0, 200.0), line(10.0, 0.1)];
+        let seen: Vec<f32> = visible(&segments, [-50.0, -50.0, 300.0, 50.0], 1.0, 10).map(|s| s.from[0]).collect();
+        assert_eq!(seen, [0.0]);
+    }
 
     /// `TEST_DWG=path cargo test reads_real_drawing -- --ignored --nocapture`
     #[test]

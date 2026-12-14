@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Compass, FileText, Loader2, Sparkles } from "lucide-react";
-import type { ActiveDoc, Spot } from "../types";
+import { Compass, FileText, Sparkles } from "lucide-react";
+import type { ActiveDoc, DwgSegment, Spot } from "../types";
+import { viewDwg } from "../api";
+import { QSheetLoader } from "./QSheetLoader";
 
 const LAYER_COLORS = [
   "#64748b",
@@ -65,6 +67,68 @@ export function DrawingCanvas({
   const dragStartRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
   const [cursorFrac, setCursorFrac] = useState<Spot | null>(null);
   const [hoverSnap, setHoverSnap] = useState(false);
+
+  // Lines fetched for the part of the drawing on screen, short ones included.
+  const [detail, setDetail] = useState<{
+    path: string;
+    window: [number, number, number, number];
+    segments: DwgSegment[];
+  } | null>(null);
+
+  // Where drawing coordinates land on a canvas of this size.
+  function dwgTransform(bounds: [number, number, number, number], cw: number, ch: number) {
+    const [minX, minY, maxX, maxY] = bounds;
+    const dw = Math.max(1e-3, maxX - minX);
+    const dh = Math.max(1e-3, maxY - minY);
+    const pad = 36;
+    const scale = Math.min((cw - pad * 2) / dw, (ch - pad * 2) / dh) * zoom;
+    const ox = cw / 2 - ((minX + maxX) / 2) * scale + pan.x;
+    const oy = ch / 2 + ((minY + maxY) / 2) * scale + pan.y;
+    return { scale, ox, oy };
+  }
+
+  // The visible part, in drawing coordinates, widened by `margin` of its size on every side.
+  function dwgWindow(
+    bounds: [number, number, number, number],
+    margin: number
+  ): { window: [number, number, number, number]; pixel: number } | null {
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect) return null;
+    const { scale, ox, oy } = dwgTransform(bounds, rect.width, rect.height);
+    if (!(scale > 0)) return null;
+    const mx = rect.width * margin;
+    const my = rect.height * margin;
+    return {
+      window: [
+        (-mx - ox) / scale,
+        (oy - rect.height - my) / scale,
+        (rect.width + mx - ox) / scale,
+        (oy + my) / scale,
+      ],
+      pixel: 1 / scale,
+    };
+  }
+
+  useEffect(() => {
+    if (doc.kind !== "dwg") return;
+    const { path, bounds } = doc.data;
+    let stale = false;
+    // Wait for the wheel or the drag to settle before asking.
+    const timer = setTimeout(() => {
+      const view = dwgWindow(bounds, 0.25);
+      if (!view) return;
+      viewDwg(path, view.window, view.pixel)
+        .then((segments) => {
+          if (!stale && segments) setDetail({ path, window: view.window, segments });
+        })
+        .catch((error) => console.error(error));
+    }, 120);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc, zoom, pan]);
 
   // Load PDF bitmap image whenever dataUrl changes
   useEffect(() => {
@@ -248,18 +312,23 @@ export function DrawingCanvas({
           }
         }
       } else if (doc.kind === "dwg") {
-        const [minX, minY, maxX, maxY] = doc.data.bounds;
-        const dw = Math.max(1e-3, maxX - minX);
-        const dh = Math.max(1e-3, maxY - minY);
-        const pad = 36;
-        const baseScale = Math.min((cw - pad * 2) / dw, (ch - pad * 2) / dh) * zoom;
-        const ox = cw / 2 - ((minX + maxX) / 2) * baseScale + pan.x;
-        const oy = ch / 2 + ((minY + maxY) / 2) * baseScale + pan.y;
+        const { scale: baseScale, ox, oy } = dwgTransform(doc.data.bounds, cw, ch);
+        // The fetched lines cover one window; outside it, fall back to the overview.
+        const now = dwgWindow(doc.data.bounds, 0);
+        const covered =
+          detail &&
+          now &&
+          detail.path === doc.data.path &&
+          now.window[0] >= detail.window[0] &&
+          now.window[1] >= detail.window[1] &&
+          now.window[2] <= detail.window[2] &&
+          now.window[3] <= detail.window[3];
+        const segments = covered ? detail.segments : doc.data.segments;
 
         // Draw CAD vector segments grouped by layer color
         ctx.save();
         ctx.lineWidth = 1.15;
-        for (const seg of doc.data.segments) {
+        for (const seg of segments) {
           if (hiddenLayers.has(seg.layer)) continue;
           const x1 = ox + seg.from[0] * baseScale;
           const y1 = oy - seg.from[1] * baseScale;
@@ -306,6 +375,7 @@ export function DrawingCanvas({
     return () => ro.disconnect();
   }, [
     doc,
+    detail,
     imageReady,
     zoom,
     pan,
@@ -336,7 +406,7 @@ export function DrawingCanvas({
     if (doc.kind === "none") return;
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14;
-    const nextZoom = Math.min(8, Math.max(0.25, zoom * factor));
+    const nextZoom = Math.max(1e-4, zoom * factor);
     const ratio = nextZoom / zoom;
     const rect = containerRef.current?.getBoundingClientRect();
     if (rect) {
@@ -459,6 +529,14 @@ export function DrawingCanvas({
             Mở bản vẽ mẫu để trải nghiệm giao diện ngay
           </button>
         </div>
+
+        {loading && (
+          <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-100/75 dark:bg-slate-950/75 backdrop-blur-[2px]">
+            <div className="px-6 py-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-900/[0.08] dark:border-white/[0.08] shadow-[0_12px_32px_rgba(0,0,0,0.08)] dark:shadow-none">
+              <QSheetLoader size={56} label="Đang tải bản vẽ…" />
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -496,9 +574,14 @@ export function DrawingCanvas({
 
       {/* Loading overlay */}
       {loading && (
-        <div className="absolute top-3 right-3 inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 shadow-sm text-xs font-medium text-slate-700 dark:text-slate-200">
-          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#1E3A8A] dark:text-emerald-400" />
-          Đang dựng bản vẽ…
+        <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-100/60 dark:bg-slate-950/60 backdrop-blur-[1.5px]">
+          <div className="px-5 py-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-900/[0.08] dark:border-white/[0.08] shadow-[0_12px_32px_rgba(0,0,0,0.08)] dark:shadow-none">
+            <QSheetLoader
+              size={52}
+              label="Đang dựng bản vẽ…"
+              sublabel={doc.kind === "pdf" ? doc.info.name : doc.data.name}
+            />
+          </div>
         </div>
       )}
 

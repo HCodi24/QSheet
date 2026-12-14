@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="128" height="128" fill="none" role="img" aria-label="QSheet đang tải">
+  <style>
+    .qs-bracket {
+      stroke: #94a3b8;
+      stroke-opacity: 0.55;
+    }
+    .qs-track {
+      stroke: #1e3a8a;
+      stroke-opacity: 0.14;
+    }
+    .qs-arc {
+      stroke: #1e3a8a;
+      stroke-dasharray: 94.25;
+      stroke-dashoffset: 68;
+      transform-origin: 29px 29px;
+      animation: qs-orbit 1.4s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite,
+                 qs-sweep 1.4s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+    }
+    .qs-node {
+      fill: #1e3a8a;
+      animation: qs-node 1.4s ease-in-out infinite;
+    }
+    .qs-cell {
+      fill: #10b981;
+      opacity: 0.24;
+      animation: qs-cell 1.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+    }
+    .qs-c1 { animation-delay: 0ms; }
+    .qs-c2 { animation-delay: 160ms; }
+    .qs-c3 { animation-delay: 320ms; }
+    .qs-c4 { animation-delay: 480ms; }
+
+    @media (prefers-color-scheme: dark) {
+      .qs-bracket { stroke: #64748b; stroke-opacity: 0.55; }
+      .qs-track { stroke: #60a5fa; stroke-opacity: 0.18; }
+      .qs-arc { stroke: #3b82f6; }
+      .qs-node { fill: #60a5fa; }
+      .qs-cell { fill: #34d399; }
+    }
+
+    @keyframes qs-orbit {
+      0% { transform: rotate(-90deg); }
+      100% { transform: rotate(270deg); }
+    }
+    @keyframes qs-sweep {
+      0%, 100% { stroke-dashoffset: 70; }
+      50% { stroke-dashoffset: 34; }
+    }
+    @keyframes qs-node {
+      0%, 100% { opacity: 0.35; }
+      50% { opacity: 0.9; }
+    }
+    @keyframes qs-cell {
+      0%, 70%, 100% { opacity: 0.24; }
+      30% { opacity: 1; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .qs-arc, .qs-node, .qs-cell {
+        animation: none;
+      }
+      .qs-arc { stroke-dashoffset: 42; }
+      .qs-cell { opacity: 0.85; }
+    }
+  </style>
+
+  <!-- Corner drafting brackets -->
+  <g class="qs-bracket" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M7 14 V7 H14" />
+    <path d="M50 7 H57 V14" />
+    <path d="M7 50 V57 H14" />
+  </g>
+
+  <!-- Precision Q drafting ring -->
+  <circle class="qs-track" cx="29" cy="29" r="15" stroke-width="3.5" />
+  <circle class="qs-arc" cx="29" cy="29" r="15" stroke-width="3.5" stroke-linecap="round" />
+
+  <!-- Center drafting node -->
+  <circle class="qs-node" cx="29" cy="29" r="2.2" />
+
+  <!-- 2x2 Excel spreadsheet cells -->
+  <g transform="translate(36 36)">
+    <rect class="qs-cell qs-c1" x="0" y="0" width="9" height="7" rx="1.75" />
+    <rect class="qs-cell qs-c2" x="11" y="0" width="9" height="7" rx="1.75" />
+    <rect class="qs-cell qs-c3" x="0" y="9" width="9" height="7" rx="1.75" />
+    <rect class="qs-cell qs-c4" x="11" y="9" width="9" height="7" rx="1.75" />
+  </g>
+</svg>

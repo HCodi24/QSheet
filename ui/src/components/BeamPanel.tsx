@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   Copy,
   FileSpreadsheet,
-  Loader2,
   MapPin,
   Pentagon,
   ScanLine,
@@ -14,6 +13,7 @@ import {
   Trash2,
 } from "lucide-react";
 import type { BeamCode, ColumnMeta, ExportBeamResult, Spot } from "../types";
+import { QSheetSpinner } from "./QSheetLoader";
 
 interface BeamPanelProps {
   hasPdf: boolean;
@@ -104,7 +104,7 @@ export function BeamPanel({
             onClick={onScanPage}
             className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg text-xs font-semibold bg-[#1E3A8A] hover:bg-[#172e6e] disabled:opacity-40 text-white transition cursor-pointer disabled:cursor-default"
           >
-            {scanning ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ScanLine className="w-3.5 h-3.5" />}
+            {scanning ? <QSheetSpinner className="w-3.5 h-3.5" /> : <ScanLine className="w-3.5 h-3.5" />}
             Quét trang này
           </button>
           <button
@@ -225,7 +225,7 @@ export function BeamPanel({
             onClick={onCheckColumns}
             className="ml-auto inline-flex items-center gap-1 h-8 px-2.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-40 text-slate-700 dark:text-slate-200 transition cursor-pointer"
           >
-            {checkingCols ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Table2 className="w-3.5 h-3.5" />}
+            {checkingCols ? <QSheetSpinner className="w-3.5 h-3.5" /> : <Table2 className="w-3.5 h-3.5" />}
             Kiểm tra
           </button>
         </div>
@@ -258,7 +258,7 @@ export function BeamPanel({
           onClick={onExportExcel}
           className="mt-3.5 w-full inline-flex items-center justify-center gap-2 h-10 px-4 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] disabled:opacity-40 text-white transition cursor-pointer disabled:cursor-default shadow-xs"
         >
-          {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileSpreadsheet className="w-4 h-4" />}
+          {exporting ? <QSheetSpinner className="w-4 h-4" /> : <FileSpreadsheet className="w-4 h-4" />}
           {exporting ? "Đang xuất Excel…" : "Xuất Excel thống kê thép…"}
         </button>
       </section>
