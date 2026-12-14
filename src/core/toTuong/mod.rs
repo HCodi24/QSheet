@@ -124,6 +124,19 @@ fn thickness(area: &[Edge]) -> Option<f32> {
     .map(|&(distance, _)| distance)
 }
 
+/// Whether a hatch is as narrow as a wall or column: twice its area over its outline is the
+/// thickness of a long strip, and half the side of a square.
+// shortcut: a floor hatch of a room under 1 m wide also counts, go by layer if that bites
+fn is_slim(edges: &[Edge]) -> bool {
+    let Some(&[origin, _]) = edges.first() else { return false };
+    let (mut area, mut outline) = (0.0, 0.0);
+    for &[a, b] in edges {
+        area += (a[0] - origin[0]) * (b[1] - origin[1]) - (b[0] - origin[0]) * (a[1] - origin[1]);
+        outline += (b[0] - a[0]).hypot(b[1] - a[1]);
+    }
+    f32::abs(area) <= 500.0 * outline
+}
+
 fn width_class(thickness: f32) -> Option<u32> {
     match thickness {
         t if (70.0..=150.0).contains(&t) => Some(100),
@@ -346,25 +359,16 @@ pub fn paint(drawing: &Drawing, region: &[[f32; 2]], symbols: &[Symbol]) -> Pain
             coloured.push(area);
         }
     }
-    // A small hatch in a gap is a column: the wall stops there, it is not a door.
-    let columns: Vec<&HatchArea> = drawing
-        .hatches
-        .iter()
-        .filter(|h| {
-            let [l, b, r, t] = edges(h).flatten().fold(
-                [f32::MAX, f32::MAX, f32::MIN, f32::MIN],
-                |[l, b, r, t], &[x, y]| [l.min(x), b.min(y), r.max(x), t.max(y)],
-            );
-            (r - l).max(t - b) < 1500.0 && !symbols.contains(&symbol(drawing, h))
-        })
-        .collect();
-    let column_at = |point| columns.iter().any(|h| dwg::inside(point, edges(h)));
+    // Columns, concrete and walls of other patterns: a door may close against one, and where one
+    // fills the gap there is no door. Floor hatches are broad, and say nothing either way.
     let others: Vec<Vec<Edge>> = drawing
         .hatches
         .iter()
         .filter(|h| !symbols.contains(&symbol(drawing, h)))
         .map(|h| edges(h).copied().collect())
+        .filter(|h: &Vec<Edge>| is_slim(h))
         .collect();
+    let column_at = |point| others.iter().any(|h| dwg::inside(point, h));
     let across = openings::openings(&coloured, &others, &drawing.segments, column_at);
     painted.walls.extend(across.into_iter().map(|(width, quad)| Wall { width, opening: true, quads: vec![quad] }));
     openings::widen_jambs(&mut painted.walls);

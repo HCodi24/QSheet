@@ -7,6 +7,7 @@ import {
   Settings,
 } from "lucide-react";
 import { QSheetSpinner } from "./QSheetLoader";
+import type { UpdateUiState } from "../update";
 
 export type SidebarTab = "beam" | "wall" | "dwg" | "paint";
 
@@ -16,11 +17,10 @@ interface LeftSidebarProps {
   hasDwg: boolean;
   dwgLayerCount: number;
   settingsOpen: boolean;
-  updateAvailableVersion?: string | null;
-  updateBusy?: boolean;
+  updateState?: UpdateUiState;
   onSelectTab: (tab: SidebarTab) => void;
   onOpenSettings: () => void;
-  onOpenUpdate: () => void;
+  onUpdateClick: () => void;
 }
 
 const FOCUS_RING =
@@ -35,12 +35,45 @@ export function LeftSidebar({
   hasDwg,
   dwgLayerCount,
   settingsOpen,
-  updateAvailableVersion,
-  updateBusy = false,
+  updateState,
   onSelectTab,
   onOpenSettings,
-  onOpenUpdate,
+  onUpdateClick,
 }: LeftSidebarProps) {
+  const updateVersion =
+    updateState &&
+    (updateState.phase === "available" ||
+      updateState.phase === "downloading" ||
+      updateState.phase === "installing")
+      ? updateState.version
+      : null;
+
+  const updateBusy =
+    updateState?.phase === "downloading" || updateState?.phase === "installing";
+
+  const updateTooltipLabel =
+    updateState?.phase === "downloading"
+      ? updateState.progress.total
+        ? `Đang tải ${Math.min(
+            100,
+            Math.round(
+              (updateState.progress.downloaded / updateState.progress.total) *
+                100
+            )
+          )}%`
+        : "Đang tải"
+      : updateState?.phase === "installing"
+        ? "Đang cài đặt…"
+        : "Cập nhật ngay";
+
+  const updateAriaLabel =
+    updateState?.phase === "downloading"
+      ? `Đang tải bản cập nhật v${updateState.version}`
+      : updateState?.phase === "installing"
+        ? `Đang cài đặt bản cập nhật v${updateState.version}`
+        : updateVersion
+          ? `Cập nhật ngay lên v${updateVersion}`
+          : undefined;
   const items: Array<{
     id: SidebarTab;
     label: string;
@@ -110,12 +143,12 @@ export function LeftSidebar({
 
       {/* Bottom: Optional Update Notice + Settings */}
       <div className="w-full flex flex-col items-center gap-1">
-        {updateAvailableVersion && (
+        {updateVersion && (
           <div className="group relative w-full flex items-center justify-center">
             <button
               type="button"
-              onClick={onOpenUpdate}
-              aria-label={`Có bản cập nhật mới v${updateAvailableVersion}`}
+              onClick={onUpdateClick}
+              aria-label={updateAriaLabel}
               className={`relative w-8 h-8 grid place-items-center rounded-md cursor-pointer bg-[#1E3A8A]/[0.08] text-[#1E3A8A] hover:bg-[#1E3A8A]/[0.15] dark:bg-[#3b82f6]/[0.14] dark:text-[#60a5fa] dark:hover:bg-[#3b82f6]/[0.22] ${MOTION_COLORS} ${FOCUS_RING}`}
             >
               {updateBusy ? (
@@ -135,11 +168,9 @@ export function LeftSidebar({
               role="tooltip"
               className="pointer-events-none absolute left-full ml-2 px-2 py-1 rounded-md text-xs font-medium whitespace-nowrap bg-slate-900 text-slate-50 dark:bg-slate-800 dark:text-slate-100 border border-slate-900/10 dark:border-white/10 shadow-sm opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] z-30 flex items-center gap-1.5"
             >
-              <span>
-                {updateBusy ? "Đang cập nhật" : "Cập nhật mới"}
-              </span>
+              <span>{updateTooltipLabel}</span>
               <span className="font-mono tabular-nums text-[11px] text-emerald-400">
-                v{updateAvailableVersion}
+                v{updateVersion}
               </span>
             </span>
           </div>

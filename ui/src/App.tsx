@@ -97,6 +97,19 @@ export default function App() {
     await docs.openPdfPaths(["DEMO://KET_CAU_TANG_02_12.pdf"]);
   }, [docs.openPdfPaths]);
 
+  const handleSidebarUpdateClick = useCallback(async () => {
+    if (updater.updateState.phase === "available") {
+      const ok = await updater.installUpdate();
+      if (!ok) {
+        setSettingsSection("about");
+        setSettingsOpen(true);
+      }
+      return;
+    }
+    setSettingsSection("about");
+    setSettingsOpen(true);
+  }, [updater.updateState.phase, updater.installUpdate]);
+
   const fallbackBeam = useMemo(
     () => createEmptyBeamState(docs.defaultColumns),
     [docs.defaultColumns]
@@ -153,8 +166,7 @@ export default function App() {
           hasDwg={doc.kind === "dwg"}
           dwgLayerCount={doc.kind === "dwg" ? doc.data.layers.length : 0}
           settingsOpen={settingsOpen}
-          updateAvailableVersion={updater.updateAvailableVersion}
-          updateBusy={updater.updateBusy}
+          updateState={updater.updateState}
           onSelectTab={(nextTab) => {
             if (nextTab === tab && !inspector.collapsed) {
               inspector.setCollapsed(true);
@@ -164,10 +176,7 @@ export default function App() {
             }
           }}
           onOpenSettings={() => setSettingsOpen(true)}
-          onOpenUpdate={() => {
-            setSettingsSection("about");
-            setSettingsOpen(true);
-          }}
+          onUpdateClick={handleSidebarUpdateClick}
         />
 
         {/* Workspace Frame with rounded inner top-left corner */}

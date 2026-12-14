@@ -19,8 +19,10 @@ struct Gap {
     ahead: [f32; 2],
     thickness: f32,
     length: f32,
-    /// Another wall end of the same thickness faces this one.
+    /// Another painted wall's end of the same thickness faces this one.
     facing: bool,
+    /// The gap stops at an end of its own thickness (wall or column), not at the side of a wall.
+    closed: bool,
 }
 
 impl Gap {
@@ -94,6 +96,17 @@ fn over_a_wall(gap: &Gap, areas: &[Vec<Edge>]) -> bool {
     areas.iter().any(|area| points.iter().any(|&p| dwg::inside(p, area)))
 }
 
+/// Whether a painted wall lies flush along one side of the whole gap. No door does that: it is a
+/// strip beside a wall, reached from a stub at its foot.
+fn beside_a_wall(gap: &Gap, areas: &[Vec<Edge>]) -> bool {
+    [-25.0, gap.thickness + 25.0].into_iter().any(|side| {
+        [0.25, 0.5, 0.75].into_iter().all(|part| {
+            let point = gap.at(side, gap.length * part);
+            areas.iter().any(|area| dwg::inside(point, area))
+        })
+    })
+}
+
 /// Every place where a ray out of a painted wall's end meets another painted wall, or one of the
 /// `others`: columns and walls of other patterns, which a door may close against.
 fn gaps(areas: &[Vec<Edge>], others: &[Vec<Edge>]) -> Vec<(u32, Gap)> {
@@ -149,8 +162,18 @@ fn gaps(areas: &[Vec<Edge>], others: &[Vec<Edge>]) -> Vec<(u32, Gap)> {
                 .fold(f32::MAX, f32::min);
             ends.push((middle, ahead, thickness));
             // Under 50 mm the walls already touch.
-            if (50.0..=MAX_OPENING).contains(&length) {
-                found.push((width, Gap { from: a, across, ahead, thickness, length, facing: false }));
+            if !(50.0..=MAX_OPENING).contains(&length) {
+                continue;
+            }
+            let gap = Gap { from: a, across, ahead, thickness, length, facing: false, closed: false };
+            // Whatever it closes against must take its whole thickness, or a thick wall would run
+            // on as a band beside a thinner one.
+            let backed = [0.2, 0.8].into_iter().all(|side| {
+                let point = gap.at(thickness * side, length + 10.0);
+                targets.iter().any(|&target| dwg::inside(point, target))
+            });
+            if backed {
+                found.push((width, gap));
             }
         }
     }
@@ -161,6 +184,16 @@ fn gaps(areas: &[Vec<Edge>], others: &[Vec<Edge>]) -> Vec<(u32, Gap)> {
                 && (thickness - gap.thickness).abs() < 30.0
                 && ahead[0] * gap.ahead[0] + ahead[1] * gap.ahead[1] < -0.99
         });
+        gap.closed = gap.facing
+            || others.iter().any(|area| {
+                straightened(area).iter().any(|&[a, b]| {
+                    let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+                    let (x, y) = (b[0] - a[0], b[1] - a[1]);
+                    (middle[0] - far[0]).hypot(middle[1] - far[1]) < 30.0
+                        && (x.hypot(y) - gap.thickness).abs() < 30.0
+                        && (x * gap.ahead[0] + y * gap.ahead[1]).abs() < 0.1 * x.hypot(y)
+                })
+            });
     }
     found
 }
@@ -174,11 +207,11 @@ fn cells(a: [f32; 2], b: [f32; 2]) -> impl Iterator<Item = (i32, i32)> {
     span(0).flat_map(move |x| rows.clone().map(move |y| (x, y)))
 }
 
-/// How many drawn lines at distinct offsets each run along most of the gap, as the frame or sill
-/// of a door or window does.
-fn frame_lines(mut runs: Vec<(f32, f32, f32)>, length: f32) -> usize {
+/// The offsets of the drawn lines that each run along most of the gap, as the frame or sill of a
+/// door or window does.
+fn frame_lines(mut runs: Vec<(f32, f32, f32)>, length: f32) -> Vec<f32> {
     runs.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
-    let mut lines = 0;
+    let mut lines = Vec::new();
     let mut i = 0;
     while i < runs.len() {
         let offset = runs[i].0;
@@ -191,17 +224,24 @@ fn frame_lines(mut runs: Vec<(f32, f32, f32)>, length: f32) -> usize {
             end = end.max(high);
         }
         if covered >= 0.8 * length {
-            lines += 1;
+            lines.push(offset);
         }
         i = group;
     }
     lines
 }
 
-/// The openings between painted walls: gaps with a door or window frame drawn across them. Two
-/// wall ends facing each other need one such line; anything else needs two, as one stray line (a
-/// floor joint) proves little. A passage has none, and a gap filled by a column (`blocked`) is not
-/// an opening.
+/// Whether the lines across a gap say it is a door or window. Two wall ends facing each other need
+/// one; anything else needs two, as one stray line (a floor joint) proves little. Running into the
+/// side of a wall, one of them must be inside the thickness (glass, leaf, frame): the two faces
+/// alone are only the wall's outline carried on.
+fn is_opening(gap: &Gap, lines: &[f32]) -> bool {
+    let inside = |&offset: &f32| offset > SLACK && offset < gap.thickness - SLACK;
+    lines.len() >= if gap.facing { 1 } else { 2 } && (gap.closed || lines.iter().any(inside))
+}
+
+/// The openings between painted walls: gaps with a door or window frame drawn across them. A
+/// passage has none, and a gap filled by a column (`blocked`) is not an opening.
 pub(super) fn openings(
     areas: &[Vec<Edge>],
     others: &[Vec<Edge>],
@@ -234,9 +274,10 @@ pub(super) fn openings(
     }
     let mut kept: Vec<(u32, [[f32; 2]; 4])> = Vec::new();
     for ((width, gap), run) in gaps.iter().zip(runs) {
-        if frame_lines(run, gap.length) < if gap.facing { 1 } else { 2 }
-            || blocked(gap.at(gap.thickness / 2.0, gap.length / 2.0))
+        if !is_opening(gap, &frame_lines(run, gap.length))
+            || [0.25, 0.5, 0.75].into_iter().any(|part| blocked(gap.at(gap.thickness / 2.0, gap.length * part)))
             || over_a_wall(gap, areas)
+            || beside_a_wall(gap, areas)
         {
             continue;
         }
@@ -324,6 +365,45 @@ mod tests {
         let areas = [thin, wall(1000.0, 2000.0, 0.0), wall(4000.0, 1000.0, 0.0)];
         let faces = [line([1000.0, 100.0], [4000.0, 100.0]), line([1000.0, 200.0], [4000.0, 200.0])];
         assert!(openings(&areas, &[], &faces, |_| false).iter().all(|(width, _)| *width == 200));
+    }
+
+    #[test]
+    fn a_stub_does_not_paint_a_strip_up_the_side_of_a_wall() {
+        let line = |from, to| Segment { from, to, layer: 0, gap: 0.0 };
+        let square = |x0: f32, y0: f32, x1: f32, y1: f32| -> Vec<Edge> {
+            let p = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+            (0..4).map(|i| [p[i], p[(i + 1) % 4]]).collect()
+        };
+        // A 200 wall runs up the left, a 100 stub sits at its foot and a column at its head.
+        let areas = [square(0.0, 0.0, 200.0, 3000.0), square(200.0, 0.0, 300.0, 100.0)];
+        let column = [square(200.0, 2900.0, 600.0, 3100.0)];
+        let lines = [line([200.0, 100.0], [200.0, 2900.0]), line([250.0, 100.0], [250.0, 2900.0])];
+        assert!(openings(&areas, &column, &lines, |_| false).is_empty());
+    }
+
+    #[test]
+    fn face_lines_into_the_side_of_a_wall_are_not_a_door() {
+        let line = |y: f32| Segment { from: [1000.0, y], to: [3000.0, y], layer: 0, gap: 0.0 };
+        // A wall running across, its side facing the end of the first one.
+        let across: Vec<Edge> = {
+            let p = [[3000.0, -1000.0], [3200.0, -1000.0], [3200.0, 1000.0], [3000.0, 1000.0]];
+            (0..4).map(|i| [p[i], p[(i + 1) % 4]]).collect()
+        };
+        let areas = [wall(0.0, 1000.0, 0.0), across];
+        assert!(openings(&areas, &[], &[line(0.0), line(200.0)], |_| false).is_empty());
+        assert_eq!(openings(&areas, &[], &[line(0.0), line(100.0)], |_| false).len(), 1);
+    }
+
+    #[test]
+    fn a_thick_wall_does_not_run_on_into_the_end_of_a_thin_one() {
+        let line = |y: f32| Segment { from: [1000.0, y], to: [3000.0, y], layer: 0, gap: 0.0 };
+        let thin: Vec<Edge> = {
+            let p = [[3000.0, 100.0], [4000.0, 100.0], [4000.0, 200.0], [3000.0, 200.0]];
+            (0..4).map(|i| [p[i], p[(i + 1) % 4]]).collect()
+        };
+        let areas = [wall(0.0, 1000.0, 0.0), thin];
+        let found = openings(&areas, &[], &[line(100.0), line(200.0)], |_| false);
+        assert!(found.iter().all(|(width, _)| *width == 100));
     }
 
     #[test]

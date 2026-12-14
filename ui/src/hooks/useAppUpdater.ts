@@ -13,6 +13,7 @@ export function useAppUpdater(isNative: boolean) {
     phase: "idle",
   });
   const pendingUpdateRef = useRef<Update | null>(null);
+  const installingRef = useRef(false);
 
   // Load app version & silently scan for OTA updates on startup
   useEffect(() => {
@@ -82,9 +83,12 @@ export function useAppUpdater(isNative: boolean) {
     }
   }, [updateState.phase]);
 
-  const runInstallUpdate = useCallback(async () => {
+  const runInstallUpdate = useCallback(async (): Promise<boolean> => {
+    if (installingRef.current) return true;
     const update = pendingUpdateRef.current;
-    if (!update) return;
+    if (!update) return false;
+
+    installingRef.current = true;
     const version = update.version;
     setUpdateState({
       phase: "downloading",
@@ -101,6 +105,7 @@ export function useAppUpdater(isNative: boolean) {
         }
       });
       pendingUpdateRef.current = null;
+      return true;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setUpdateState({
@@ -108,24 +113,15 @@ export function useAppUpdater(isNative: boolean) {
         message:
           msg.replace(/^Error:\s*/i, "").trim() || "Cập nhật không thành công.",
       });
+      return false;
+    } finally {
+      installingRef.current = false;
     }
   }, []);
-
-  const updateAvailableVersion =
-    updateState.phase === "available" ||
-    updateState.phase === "downloading" ||
-    updateState.phase === "installing"
-      ? updateState.version
-      : null;
-
-  const updateBusy =
-    updateState.phase === "downloading" || updateState.phase === "installing";
 
   return {
     appVersion,
     updateState,
-    updateAvailableVersion,
-    updateBusy,
     checkUpdate,
     installUpdate: runInstallUpdate,
   };
