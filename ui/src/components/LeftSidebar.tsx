@@ -1,14 +1,19 @@
-import { Layers, LayoutGrid, Ruler, Settings } from "lucide-react";
+import { Download, Layers, LayoutGrid, Ruler, Settings } from "lucide-react";
+import { QSheetSpinner } from "./QSheetLoader";
 
 export type SidebarTab = "beam" | "wall" | "dwg";
 
 interface LeftSidebarProps {
   activeTab: SidebarTab;
+  inspectorOpen?: boolean;
   hasDwg: boolean;
   dwgLayerCount: number;
   settingsOpen: boolean;
+  updateAvailableVersion?: string | null;
+  updateBusy?: boolean;
   onSelectTab: (tab: SidebarTab) => void;
   onOpenSettings: () => void;
+  onOpenUpdate: () => void;
 }
 
 const FOCUS_RING =
@@ -19,11 +24,15 @@ const MOTION_COLORS =
 
 export function LeftSidebar({
   activeTab,
+  inspectorOpen = true,
   hasDwg,
   dwgLayerCount,
   settingsOpen,
+  updateAvailableVersion,
+  updateBusy = false,
   onSelectTab,
   onOpenSettings,
+  onOpenUpdate,
 }: LeftSidebarProps) {
   const items: Array<{
     id: SidebarTab;
@@ -48,7 +57,7 @@ export function LeftSidebar({
     >
       <div className="w-full flex flex-col items-center gap-1">
         {items.map(({ id, label, hint, icon: Icon }) => {
-          const active = activeTab === id;
+          const active = inspectorOpen && activeTab === id;
           return (
             <div
               key={id}
@@ -91,8 +100,43 @@ export function LeftSidebar({
         })}
       </div>
 
-      {/* Bottom: Settings */}
+      {/* Bottom: Optional Update Notice + Settings */}
       <div className="w-full flex flex-col items-center gap-1">
+        {updateAvailableVersion && (
+          <div className="group relative w-full flex items-center justify-center">
+            <button
+              type="button"
+              onClick={onOpenUpdate}
+              aria-label={`Có bản cập nhật mới v${updateAvailableVersion}`}
+              className={`relative w-8 h-8 grid place-items-center rounded-md cursor-pointer bg-[#1E3A8A]/[0.08] text-[#1E3A8A] hover:bg-[#1E3A8A]/[0.15] dark:bg-[#3b82f6]/[0.14] dark:text-[#60a5fa] dark:hover:bg-[#3b82f6]/[0.22] ${MOTION_COLORS} ${FOCUS_RING}`}
+            >
+              {updateBusy ? (
+                <QSheetSpinner className="w-4 h-4 shrink-0" />
+              ) : (
+                <Download className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+              )}
+              {!updateBusy && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900"
+                />
+              )}
+            </button>
+
+            <span
+              role="tooltip"
+              className="pointer-events-none absolute left-full ml-2 px-2 py-1 rounded-md text-xs font-medium whitespace-nowrap bg-slate-900 text-slate-50 dark:bg-slate-800 dark:text-slate-100 border border-slate-900/10 dark:border-white/10 shadow-sm opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] z-30 flex items-center gap-1.5"
+            >
+              <span>
+                {updateBusy ? "Đang cập nhật" : "Cập nhật mới"}
+              </span>
+              <span className="font-mono tabular-nums text-[11px] text-emerald-400">
+                v{updateAvailableVersion}
+              </span>
+            </span>
+          </div>
+        )}
+
         <div className="group relative w-full flex items-center justify-center">
           <button
             type="button"
