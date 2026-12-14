@@ -3,6 +3,7 @@ import {
   GripVertical,
   Layers,
   LayoutGrid,
+  Paintbrush,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
@@ -24,6 +25,7 @@ const TAB_META: Record<
   beam: { label: "Thép dầm", icon: LayoutGrid },
   wall: { label: "Tường & Cửa", icon: Ruler },
   dwg: { label: "Layer DWG", icon: Layers },
+  paint: { label: "Tô màu", icon: Paintbrush },
 };
 
 interface InspectorDockProps {
@@ -31,6 +33,7 @@ interface InspectorDockProps {
   side: InspectorSide;
   width: number;
   collapsed: boolean;
+  hasDocTabs?: boolean;
   resizing: boolean;
   dockDrag: InspectorDockDrag | null;
   dwgLayerCount?: number | null;
@@ -48,6 +51,7 @@ export function InspectorDock({
   side,
   width,
   collapsed,
+  hasDocTabs = false,
   resizing,
   dockDrag,
   dwgLayerCount,
@@ -160,7 +164,7 @@ export function InspectorDock({
           onClick={onExpand}
           title="Mở bảng công cụ"
           aria-label="Mở bảng công cụ"
-          className={`absolute top-2.5 ${
+          className={`absolute ${hasDocTabs ? "top-10" : "top-2.5"} ${
             side === "right" ? "right-2.5" : "left-2.5"
           } z-20 h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium bg-white/95 dark:bg-slate-900/95 text-slate-700 dark:text-slate-200 hover:bg-white hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-slate-50 border border-slate-900/[0.08] dark:border-white/[0.10] shadow-xs backdrop-blur transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A]/40 dark:focus-visible:ring-[#3b82f6]/50`}
         >

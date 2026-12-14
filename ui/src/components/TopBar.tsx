@@ -81,7 +81,7 @@ export function TopBar({
       : null;
 
   return (
-    <header className="relative h-10 shrink-0 flex items-center justify-between gap-3 px-3 bg-white dark:bg-slate-900 select-none z-20">
+    <header className="relative h-10 shrink-0 flex items-center justify-between gap-3 px-3 bg-white dark:bg-slate-900 select-none z-40">
       {/* Frameless window drag & double-click maximize layer */}
       {isNative && (
         <div

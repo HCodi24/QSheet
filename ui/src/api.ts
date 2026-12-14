@@ -11,6 +11,8 @@ import type {
   ScheduleCheck,
   Spot,
   WallMeasureResult,
+  PaintSymbol,
+  PaintedWalls,
 } from "./types";
 
 export const DEFAULT_COLUMNS: ColumnMeta[] = [
@@ -133,26 +135,76 @@ function pointInPolygon([x, y]: Spot, poly: Spot[]): boolean {
   return inside;
 }
 
-export async function pickPdfFile(): Promise<string | null> {
+const DEMO_PDF_FILES = [
+  { path: "DEMO://KET_CAU_TANG_02_12.pdf", name: "KET_CAU_TANG_02_12.pdf (Demo)", pageCount: 12 },
+  { path: "DEMO://KET_CAU_TANG_13_20.pdf", name: "KET_CAU_TANG_13_20.pdf (Demo)", pageCount: 8 },
+  { path: "DEMO://KIEN_TRUC_MAT_BANG.pdf", name: "KIEN_TRUC_MAT_BANG.pdf (Demo)", pageCount: 6 },
+];
+
+const DEMO_DWG_FILES = [
+  { path: "DEMO://MAT_BANG_TANG_03.dwg", name: "MAT_BANG_TANG_03.dwg (Demo)" },
+  { path: "DEMO://MAT_BANG_TANG_05.dwg", name: "MAT_BANG_TANG_05.dwg (Demo)" },
+];
+
+let demoPdfCursor = 0;
+let demoDwgCursor = 0;
+
+function normalizePickedPaths(picked: string | string[] | null): string[] {
+  if (!picked) return [];
+  return Array.isArray(picked) ? picked : [picked];
+}
+
+export async function pickPdfFiles(): Promise<string[]> {
   if (!isTauriRuntime()) {
-    return "DEMO://KET_CAU_TANG_02_12.pdf";
+    const file = DEMO_PDF_FILES[demoPdfCursor % DEMO_PDF_FILES.length];
+    demoPdfCursor += 1;
+    return [file.path];
   }
   const picked = await open({
-    multiple: false,
+    multiple: true,
     filters: [{ name: "Bản vẽ PDF", extensions: ["pdf"] }],
   });
-  return typeof picked === "string" ? picked : null;
+  return normalizePickedPaths(picked);
+}
+
+export async function pickDwgFiles(): Promise<string[]> {
+  if (!isTauriRuntime()) {
+    const file = DEMO_DWG_FILES[demoDwgCursor % DEMO_DWG_FILES.length];
+    demoDwgCursor += 1;
+    return [file.path];
+  }
+  const picked = await open({
+    multiple: true,
+    filters: [{ name: "Bản vẽ AutoCAD DWG", extensions: ["dwg"] }],
+  });
+  return normalizePickedPaths(picked);
+}
+
+export async function pickDrawingFiles(): Promise<string[]> {
+  if (!isTauriRuntime()) {
+    // Rotate across PDF & DWG demos so multi-tab can be tested in Web Preview
+    const pickPdf = (demoPdfCursor + demoDwgCursor) % 2 === 0;
+    return pickPdf ? pickPdfFiles() : pickDwgFiles();
+  }
+  const picked = await open({
+    multiple: true,
+    filters: [
+      { name: "Bản vẽ (PDF, DWG)", extensions: ["pdf", "dwg"] },
+      { name: "Bản vẽ PDF", extensions: ["pdf"] },
+      { name: "Bản vẽ AutoCAD DWG", extensions: ["dwg"] },
+    ],
+  });
+  return normalizePickedPaths(picked);
+}
+
+export async function pickPdfFile(): Promise<string | null> {
+  const paths = await pickPdfFiles();
+  return paths[0] ?? null;
 }
 
 export async function pickDwgFile(): Promise<string | null> {
-  if (!isTauriRuntime()) {
-    return "DEMO://MAT_BANG_TANG_03.dwg";
-  }
-  const picked = await open({
-    multiple: false,
-    filters: [{ name: "Bản vẽ AutoCAD DWG", extensions: ["dwg"] }],
-  });
-  return typeof picked === "string" ? picked : null;
+  const paths = await pickDwgFiles();
+  return paths[0] ?? null;
 }
 
 export async function pickSaveExcel(defaultName: string): Promise<string | null> {
@@ -168,7 +220,10 @@ export async function pickSaveExcel(defaultName: string): Promise<string | null>
 
 export async function openPdfInfo(path: string): Promise<PdfInfo> {
   if (!isTauriRuntime() || path.startsWith("DEMO://")) {
-    return { path, name: "KET_CAU_TANG_02_12.pdf (Demo)", pageCount: 12 };
+    const matched = DEMO_PDF_FILES.find((f) => f.path === path);
+    if (matched) return { ...matched };
+    const fallbackName = path.replace(/^DEMO:\/\//, "") || "KET_CAU_TANG_02_12.pdf";
+    return { path, name: `${fallbackName} (Demo)`, pageCount: 12 };
   }
   return invoke<PdfInfo>("open_pdf_info", { path });
 }
@@ -179,7 +234,12 @@ export async function renderPdfPage(
   longSide = 2400
 ): Promise<PdfPageData> {
   if (!isTauriRuntime() || path.startsWith("DEMO://")) {
-    return { index, pageCount: 12, dataUrl: makeDemoPdfDataUrl(index) };
+    const matched = DEMO_PDF_FILES.find((f) => f.path === path);
+    return {
+      index,
+      pageCount: matched?.pageCount ?? 12,
+      dataUrl: makeDemoPdfDataUrl(index),
+    };
   }
   return invoke<PdfPageData>("render_pdf_page", { path, index, longSide });
 }
@@ -192,6 +252,45 @@ export async function viewDwg(
 ): Promise<DwgPayload["segments"] | null> {
   if (!isTauriRuntime() || path.startsWith("DEMO://")) return null;
   return invoke<DwgPayload["segments"]>("dwg_view", { path, window: window_, pixel });
+}
+
+/** Every line of a drawing as x1, y1, x2, y2, layer; null in the browser demo. */
+export async function allDwgLines(path: string): Promise<Float32Array | null> {
+  if (!isTauriRuntime() || path.startsWith("DEMO://")) return null;
+  return new Float32Array(await invoke<ArrayBuffer>("dwg_all", { path }));
+}
+
+/** Every line reaching into a region (drawing coordinates), laid out like `allDwgLines`. */
+export async function regionDwgLines(path: string, polygon: Spot[]): Promise<Float32Array | null> {
+  if (!isTauriRuntime() || path.startsWith("DEMO://")) return null;
+  return new Float32Array(await invoke<ArrayBuffer>("dwg_region", { path, polygon }));
+}
+
+export async function pickDwgSymbol(path: string, point: Spot): Promise<PaintSymbol | null> {
+  if (!isTauriRuntime() || path.startsWith("DEMO://")) return null;
+  return invoke<PaintSymbol | null>("dwg_pick", { path, point });
+}
+
+export async function paintDwgWalls(path: string, polygon: Spot[], symbols: PaintSymbol[]): Promise<PaintedWalls> {
+  if (!isTauriRuntime() || path.startsWith("DEMO://")) return { walls: [], other: 0 };
+  return invoke<PaintedWalls>("dwg_paint", { path, polygon, symbols });
+}
+
+/** Asks where to save, then writes a painted copy; null if the user cancels. */
+export async function exportPaintedDwg(
+  path: string,
+  polygon: Spot[],
+  symbols: PaintSymbol[],
+  colours: [number, number, number][]
+): Promise<{ output: string; walls: number } | null> {
+  if (!isTauriRuntime() || path.startsWith("DEMO://")) return null;
+  const output = await save({
+    defaultPath: path.replace(/\.dwg$/i, "_to-tuong.dwg"),
+    filters: [{ name: "AutoCAD DWG", extensions: ["dwg"] }],
+  });
+  if (!output) return null;
+  const walls = await invoke<number>("dwg_paint_export", { path, output, polygon, symbols, colours });
+  return { output, walls };
 }
 
 export async function readDwgFile(path: string): Promise<DwgPayload> {
@@ -221,9 +320,13 @@ export async function readDwgFile(path: string): Promise<DwgPayload> {
         );
       }
     }
+    const matchedDwg = DEMO_DWG_FILES.find((f) => f.path === path);
+    const dwgName =
+      matchedDwg?.name ??
+      `${path.replace(/^DEMO:\/\//, "") || "MAT_BANG_TANG_03.dwg"} (Demo)`;
     return {
       path,
-      name: "MAT_BANG_TANG_03.dwg (Demo)",
+      name: dwgName,
       bounds: [-1500, -1500, 21900, 12700],
       layers: ["0_TRUC", "KC_DAM", "KC_COT", "KT_TUONG"],
       totalSegments: segments.length,

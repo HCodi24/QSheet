@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Compass, FileText, Sparkles } from "lucide-react";
-import type { ActiveDoc, DwgSegment, Spot } from "../types";
-import { viewDwg } from "../api";
+import type { ActiveDoc, DwgSegment, PaintedWalls, Spot } from "../types";
+import { allDwgLines, regionDwgLines, viewDwg } from "../api";
 import { QSheetLoader } from "./QSheetLoader";
 
 const LAYER_COLORS = [
@@ -16,18 +16,31 @@ const LAYER_COLORS = [
 ];
 
 interface DrawingCanvasProps {
+  activeTabId: string | null;
   doc: ActiveDoc;
   pdfDataUrl: string | null;
   loading: boolean;
   zoom: number;
-  fitSignal: number;
+  pan: { x: number; y: number };
   drawingRegion: boolean;
+  rectRegion: boolean;
+  /** Waiting for a click on a wall that serves as a symbol. */
+  picking: boolean;
+  onPickPoint: (point: Spot) => void;
+  painted: PaintedWalls | null;
+  paintColours: Record<number, string>;
   regionPoints: Spot[];
   regionClosed: boolean;
   highlightSpot: { spot: Spot; label: string } | null;
   hiddenLayers: Set<number>;
   dark: boolean;
+  dwgFull: boolean;
   onZoomChange: (zoom: number) => void;
+  onPanChange: (
+    next:
+      | { x: number; y: number }
+      | ((prev: { x: number; y: number }) => { x: number; y: number })
+  ) => void;
   onAddRegionPoint: (spot: Spot) => void;
   onCloseRegion: () => void;
   onUndoRegionPoint: () => void;
@@ -38,18 +51,26 @@ interface DrawingCanvasProps {
 }
 
 export function DrawingCanvas({
+  activeTabId,
   doc,
   pdfDataUrl,
   loading,
   zoom,
-  fitSignal,
+  pan,
   drawingRegion,
+  rectRegion,
+  picking,
+  onPickPoint,
+  painted,
+  paintColours,
   regionPoints,
   regionClosed,
   highlightSpot,
   hiddenLayers,
   dark,
+  dwgFull,
   onZoomChange,
+  onPanChange,
   onAddRegionPoint,
   onCloseRegion,
   onUndoRegionPoint,
@@ -60,13 +81,14 @@ export function DrawingCanvas({
 }: DrawingCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const overlayRef = useRef<HTMLCanvasElement>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
   const [imageReady, setImageReady] = useState(0);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
   const dragStartRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
   const [cursorFrac, setCursorFrac] = useState<Spot | null>(null);
   const [hoverSnap, setHoverSnap] = useState(false);
+  const prevTabIdRef = useRef<string | null>(activeTabId);
 
   // Lines fetched for the part of the drawing on screen, short ones included.
   const [detail, setDetail] = useState<{
@@ -74,6 +96,59 @@ export function DrawingCanvas({
     window: [number, number, number, number];
     segments: DwgSegment[];
   } | null>(null);
+
+  // Every line of the drawing, kept only while the "full" setting is on.
+  const [full, setFull] = useState<{ path: string; lines: Float32Array } | null>(null);
+  const [fullLoading, setFullLoading] = useState(false);
+  const dwgPath = doc.kind === "dwg" ? doc.data.path : null;
+
+  useEffect(() => {
+    setFull(null);
+    if (!dwgFull || !dwgPath) return;
+    let stale = false;
+    setFullLoading(true);
+    allDwgLines(dwgPath)
+      .then((lines) => {
+        if (!stale && lines) setFull({ path: dwgPath, lines });
+      })
+      .catch((error) => console.error(error))
+      .finally(() => {
+        if (!stale) setFullLoading(false);
+      });
+    return () => {
+      stale = true;
+      setFullLoading(false);
+    };
+  }, [dwgFull, dwgPath]);
+
+  // Every line of a finished region, whatever the zoom: what a scan of the region works on.
+  const [scanned, setScanned] = useState<{ region: Spot[]; lines: Float32Array } | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const scannedLines = regionClosed && scanned?.region === regionPoints ? scanned.lines : null;
+
+  useEffect(() => {
+    setScanned(null);
+    if (doc.kind !== "dwg" || !regionClosed || regionPoints.length < 3) return;
+    const [minX, minY, maxX, maxY] = doc.data.bounds;
+    const polygon = regionPoints.map(([fx, fy]): Spot => [
+      minX + fx * Math.max(1e-3, maxX - minX),
+      maxY - fy * Math.max(1e-3, maxY - minY),
+    ]);
+    let stale = false;
+    setScanning(true);
+    regionDwgLines(doc.data.path, polygon)
+      .then((lines) => {
+        if (!stale && lines) setScanned({ region: regionPoints, lines });
+      })
+      .catch((error) => console.error(error))
+      .finally(() => {
+        if (!stale) setScanning(false);
+      });
+    return () => {
+      stale = true;
+      setScanning(false);
+    };
+  }, [dwgPath, regionClosed, regionPoints]);
 
   // Where drawing coordinates land on a canvas of this size.
   function dwgTransform(bounds: [number, number, number, number], cw: number, ch: number) {
@@ -110,7 +185,7 @@ export function DrawingCanvas({
   }
 
   useEffect(() => {
-    if (doc.kind !== "dwg") return;
+    if (doc.kind !== "dwg" || dwgFull) return;
     const { path, bounds } = doc.data;
     let stale = false;
     // Wait for the wheel or the drag to settle before asking.
@@ -128,26 +203,27 @@ export function DrawingCanvas({
       clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doc, zoom, pan]);
+  }, [doc, zoom, pan, dwgFull]);
 
   // Load PDF bitmap image whenever dataUrl changes
   useEffect(() => {
     if (!pdfDataUrl) {
       imageRef.current = null;
+      setImageReady((v) => v + 1);
       return;
     }
+    let cancelled = false;
     const img = new Image();
     img.onload = () => {
+      if (cancelled) return;
       imageRef.current = img;
       setImageReady((v) => v + 1);
     };
     img.src = pdfDataUrl;
+    return () => {
+      cancelled = true;
+    };
   }, [pdfDataUrl]);
-
-  // Reset pan when fitSignal fires
-  useEffect(() => {
-    setPan({ x: 0, y: 0 });
-  }, [fitSignal]);
 
   // Esc key cancels polygon drawing
   useEffect(() => {
@@ -172,8 +248,25 @@ export function DrawingCanvas({
     return { x, y, w, h };
   }
 
-  // Center on highlighted beam spot when user clicks a code
+  // What region points are fractions of: the PDF page, or the bounds of the DWG.
+  function getRegionRect(cw: number, ch: number) {
+    if (doc.kind !== "dwg") return getPdfRect(cw, ch);
+    const [minX, minY, maxX, maxY] = doc.data.bounds;
+    const { scale, ox, oy } = dwgTransform(doc.data.bounds, cw, ch);
+    return {
+      x: ox + minX * scale,
+      y: oy - maxY * scale,
+      w: Math.max(1e-3, maxX - minX) * scale,
+      h: Math.max(1e-3, maxY - minY) * scale,
+    };
+  }
+
+  // Center on highlighted beam spot when user clicks a code (skip when simply switching tabs)
   useEffect(() => {
+    if (prevTabIdRef.current !== activeTabId) {
+      prevTabIdRef.current = activeTabId;
+      return;
+    }
     if (!highlightSpot || !containerRef.current || !imageRef.current) return;
     const rect = containerRef.current.getBoundingClientRect();
     const img = imageRef.current;
@@ -187,12 +280,12 @@ export function DrawingCanvas({
     const h = img.naturalHeight * baseScale * targetZoom;
     const [fx, fy] = highlightSpot.spot;
     onZoomChange(targetZoom);
-    setPan({
+    onPanChange({
       x: (0.5 - fx) * w,
       y: (0.5 - fy) * h,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [highlightSpot]);
+  }, [highlightSpot, activeTabId]);
 
   // Main render loop (runs on state/resize changes)
   useEffect(() => {
@@ -200,7 +293,16 @@ export function DrawingCanvas({
     const container = containerRef.current;
     if (!canvas || !container) return;
 
+    // Full mode adds the lines a batch per frame, so the window keeps answering.
+    let frame = 0;
+    let wait: ReturnType<typeof setTimeout> | undefined;
+    const stopFull = () => {
+      clearTimeout(wait);
+      cancelAnimationFrame(frame);
+    };
+
     const render = () => {
+      stopFull();
       const rect = container.getBoundingClientRect();
       const dpr = window.devicePixelRatio || 1;
       const cw = Math.max(1, Math.floor(rect.width));
@@ -228,56 +330,6 @@ export function DrawingCanvas({
           ctx.restore();
 
           ctx.drawImage(img, pageRect.x, pageRect.y, pageRect.w, pageRect.h);
-
-          // Draw polygon region overlay
-          if (regionPoints.length > 0) {
-            const pts = regionPoints.map(([fx, fy]) => ({
-              x: pageRect.x + fx * pageRect.w,
-              y: pageRect.y + fy * pageRect.h,
-            }));
-            ctx.save();
-            ctx.beginPath();
-            ctx.moveTo(pts[0].x, pts[0].y);
-            for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-            if (regionClosed) ctx.closePath();
-
-            if (regionClosed || pts.length >= 3) {
-              ctx.fillStyle = "rgba(16, 185, 129, 0.14)";
-              ctx.fill();
-            }
-            ctx.strokeStyle = "#10b981";
-            ctx.lineWidth = 2.25;
-            ctx.setLineDash(regionClosed ? [] : [6, 4]);
-            ctx.stroke();
-            ctx.setLineDash([]);
-
-            // Preview rubber-band edge while drawing
-            if (drawingRegion && cursorFrac) {
-              const cx = pageRect.x + cursorFrac[0] * pageRect.w;
-              const cy = pageRect.y + cursorFrac[1] * pageRect.h;
-              ctx.beginPath();
-              ctx.moveTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
-              ctx.lineTo(cx, cy);
-              ctx.strokeStyle = "rgba(16, 185, 129, 0.7)";
-              ctx.lineWidth = 1.5;
-              ctx.setLineDash([4, 4]);
-              ctx.stroke();
-              ctx.setLineDash([]);
-            }
-
-            // Vertex dots
-            pts.forEach((p, idx) => {
-              const isSnapFirst = idx === 0 && drawingRegion && pts.length >= 3 && hoverSnap;
-              ctx.beginPath();
-              ctx.arc(p.x, p.y, isSnapFirst ? 8 : 4.5, 0, Math.PI * 2);
-              ctx.fillStyle = isSnapFirst ? "#10b981" : "#ffffff";
-              ctx.fill();
-              ctx.strokeStyle = "#059669";
-              ctx.lineWidth = 2;
-              ctx.stroke();
-            });
-            ctx.restore();
-          }
 
           // Highlight target pin for selected beam code
           if (highlightSpot) {
@@ -323,7 +375,7 @@ export function DrawingCanvas({
           now.window[1] >= detail.window[1] &&
           now.window[2] <= detail.window[2] &&
           now.window[3] <= detail.window[3];
-        const segments = covered ? detail.segments : doc.data.segments;
+        const segments = !dwgFull && covered ? detail.segments : doc.data.segments;
 
         // Draw CAD vector segments grouped by layer color
         ctx.save();
@@ -349,7 +401,7 @@ export function DrawingCanvas({
           ctx.stroke();
         }
 
-        // Draw CAD text labels when legible
+        const drawLabels = () => {
         ctx.fillStyle = dark ? "#e2e8f0" : "#0f172a";
         for (const lbl of doc.data.labels) {
           if (hiddenLayers.has(lbl.layer)) continue;
@@ -365,6 +417,159 @@ export function DrawingCanvas({
           ctx.fillText(lbl.text, 0, 0);
           ctx.restore();
         }
+        };
+        drawLabels();
+        ctx.restore();
+
+        // Drawn over the overview: everything in full mode, else everything in the region.
+        const lines = dwgFull ? (full?.path === doc.data.path ? full.lines : null) : scannedLines;
+        if (lines) {
+          let next = 0;
+          const batch = () => {
+            const end = Math.min(lines.length, next + 100_000 * 5);
+            ctx.save();
+            ctx.lineWidth = 1.15;
+            // One path per colour is far quicker than one per line.
+            const paths = LAYER_COLORS.map(() => new Path2D());
+            for (; next < end; next += 5) {
+              const layer = lines[next + 4];
+              if (hiddenLayers.has(layer)) continue;
+              const x1 = ox + lines[next] * baseScale;
+              const y1 = oy - lines[next + 1] * baseScale;
+              const x2 = ox + lines[next + 2] * baseScale;
+              const y2 = oy - lines[next + 3] * baseScale;
+              if ((x1 < 0 && x2 < 0) || (x1 > cw && x2 > cw) || (y1 < 0 && y2 < 0) || (y1 > ch && y2 > ch)) {
+                continue;
+              }
+              const path = paths[layer % LAYER_COLORS.length];
+              path.moveTo(x1, y1);
+              path.lineTo(x2, y2);
+            }
+            paths.forEach((path, i) => {
+              ctx.strokeStyle = LAYER_COLORS[i];
+              ctx.stroke(path);
+            });
+            if (next < lines.length) frame = requestAnimationFrame(batch);
+            else drawLabels();
+            ctx.restore();
+          };
+          // Start once the wheel or the drag has settled.
+          wait = setTimeout(batch, 200);
+        }
+      }
+    };
+
+    render();
+    const ro = new ResizeObserver(render);
+    ro.observe(container);
+    return () => {
+      stopFull();
+      ro.disconnect();
+    };
+  }, [
+    doc,
+    detail,
+    full,
+    dwgFull,
+    scannedLines,
+    imageReady,
+    zoom,
+    pan,
+    highlightSpot,
+    hiddenLayers,
+    dark,
+  ]);
+
+  // The region polygon, on a canvas of its own above the drawing.
+  useEffect(() => {
+    const canvas = overlayRef.current;
+    const container = containerRef.current;
+    if (!canvas || !container) return;
+
+    const render = () => {
+      const rect = container.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const cw = Math.max(1, Math.floor(rect.width));
+      const ch = Math.max(1, Math.floor(rect.height));
+      canvas.width = Math.floor(cw * dpr);
+      canvas.height = Math.floor(ch * dpr);
+      const ctx = canvas.getContext("2d");
+      const pageRect = getRegionRect(cw, ch);
+      if (!ctx || !pageRect) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      if (painted && doc.kind === "dwg") {
+        const { scale, ox, oy } = dwgTransform(doc.data.bounds, cw, ch);
+        ctx.save();
+        ctx.globalAlpha = 0.6;
+        for (const wall of painted.walls) {
+          ctx.fillStyle = paintColours[wall.width];
+          ctx.beginPath();
+          for (const quad of wall.quads) {
+            quad.forEach(([x, y], i) => ctx[i ? "lineTo" : "moveTo"](ox + x * scale, oy - y * scale));
+            ctx.closePath();
+          }
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // Draw polygon region overlay
+      if (regionPoints.length > 0) {
+        const pts = regionPoints.map(([fx, fy]) => ({
+          x: pageRect.x + fx * pageRect.w,
+          y: pageRect.y + fy * pageRect.h,
+        }));
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+        if (regionClosed) ctx.closePath();
+        // A rectangle shows whole while its second corner follows the cursor.
+        const rectPreview = rectRegion && drawingRegion && pts.length === 1 && cursorFrac;
+        if (rectPreview) {
+          const cx = pageRect.x + cursorFrac[0] * pageRect.w;
+          const cy = pageRect.y + cursorFrac[1] * pageRect.h;
+          ctx.rect(pts[0].x, pts[0].y, cx - pts[0].x, cy - pts[0].y);
+          ctx.fillStyle = "rgba(16, 185, 129, 0.14)";
+          ctx.fill();
+        }
+
+        if (regionClosed || pts.length >= 3) {
+          ctx.fillStyle = "rgba(16, 185, 129, 0.14)";
+          ctx.fill();
+        }
+        ctx.strokeStyle = "#10b981";
+        ctx.lineWidth = 2.25;
+        ctx.setLineDash(regionClosed ? [] : [6, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Preview rubber-band edge while drawing
+        if (drawingRegion && cursorFrac && !rectRegion) {
+          const cx = pageRect.x + cursorFrac[0] * pageRect.w;
+          const cy = pageRect.y + cursorFrac[1] * pageRect.h;
+          ctx.beginPath();
+          ctx.moveTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
+          ctx.lineTo(cx, cy);
+          ctx.strokeStyle = "rgba(16, 185, 129, 0.7)";
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([4, 4]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // Vertex dots
+        pts.forEach((p, idx) => {
+          const isSnapFirst = idx === 0 && drawingRegion && pts.length >= 3 && hoverSnap;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, isSnapFirst ? 8 : 4.5, 0, Math.PI * 2);
+          ctx.fillStyle = isSnapFirst ? "#10b981" : "#ffffff";
+          ctx.fill();
+          ctx.strokeStyle = "#059669";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        });
         ctx.restore();
       }
     };
@@ -373,29 +578,15 @@ export function DrawingCanvas({
     const ro = new ResizeObserver(render);
     ro.observe(container);
     return () => ro.disconnect();
-  }, [
-    doc,
-    detail,
-    imageReady,
-    zoom,
-    pan,
-    drawingRegion,
-    regionPoints,
-    regionClosed,
-    cursorFrac,
-    hoverSnap,
-    highlightSpot,
-    hiddenLayers,
-    dark,
-  ]);
+  }, [doc, imageReady, zoom, pan, drawingRegion, rectRegion, regionPoints, regionClosed, cursorFrac, hoverSnap, painted, paintColours]);
 
   function toPageFraction(clientX: number, clientY: number): { frac: Spot; px: { x: number; y: number }; pageRect: { x: number; y: number; w: number; h: number } } | null {
     const container = containerRef.current;
-    if (!container || doc.kind !== "pdf") return null;
+    if (!container || doc.kind === "none") return null;
     const rect = container.getBoundingClientRect();
     const x = clientX - rect.left;
     const y = clientY - rect.top;
-    const pageRect = getPdfRect(rect.width, rect.height);
+    const pageRect = getRegionRect(rect.width, rect.height);
     if (!pageRect) return null;
     const fx = (x - pageRect.x) / pageRect.w;
     const fy = (y - pageRect.y) / pageRect.h;
@@ -412,7 +603,7 @@ export function DrawingCanvas({
     if (rect) {
       const mx = e.clientX - rect.left - rect.width / 2;
       const my = e.clientY - rect.top - rect.height / 2;
-      setPan((p) => ({
+      onPanChange((p) => ({
         x: mx - (mx - p.x) * ratio,
         y: my - (my - p.y) * ratio,
       }));
@@ -422,10 +613,25 @@ export function DrawingCanvas({
 
   function handlePointerDown(e: React.PointerEvent) {
     if (doc.kind === "none") return;
-    if (drawingRegion && e.button === 0 && doc.kind === "pdf") {
+    if (picking && e.button === 0 && doc.kind === "dwg") {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const { scale, ox, oy } = dwgTransform(doc.data.bounds, rect.width, rect.height);
+      onPickPoint([(e.clientX - rect.left - ox) / scale, (oy - (e.clientY - rect.top)) / scale]);
+      return;
+    }
+    if (drawingRegion && e.button === 0) {
       const hit = toPageFraction(e.clientX, e.clientY);
       if (!hit) return;
       const [fx, fy] = hit.frac;
+      if (rectRegion && regionPoints.length === 1) {
+        const [x0, y0] = regionPoints[0];
+        if (fx === x0 || fy === y0) return;
+        onAddRegionPoint([fx, y0]);
+        onAddRegionPoint([fx, fy]);
+        onAddRegionPoint([x0, fy]);
+        onCloseRegion();
+        return;
+      }
       if (regionPoints.length >= 3) {
         const firstX = hit.pageRect.x + regionPoints[0][0] * hit.pageRect.w;
         const firstY = hit.pageRect.y + regionPoints[0][1] * hit.pageRect.h;
@@ -434,7 +640,8 @@ export function DrawingCanvas({
           return;
         }
       }
-      if (fx >= 0 && fx <= 1 && fy >= 0 && fy <= 1) {
+      // A region may reach past a DWG's lines; on a PDF it stays on the page.
+      if (doc.kind === "dwg" || (fx >= 0 && fx <= 1 && fy >= 0 && fy <= 1)) {
         onAddRegionPoint([fx, fy]);
       }
       return;
@@ -449,15 +656,16 @@ export function DrawingCanvas({
 
   function handlePointerMove(e: React.PointerEvent) {
     if (dragging && dragStartRef.current) {
-      setPan({
+      onPanChange({
         x: dragStartRef.current.panX + (e.clientX - dragStartRef.current.x),
         y: dragStartRef.current.panY + (e.clientY - dragStartRef.current.y),
       });
       return;
     }
-    if (doc.kind === "pdf") {
+    if (doc.kind === "pdf" || drawingRegion) {
       const hit = toPageFraction(e.clientX, e.clientY);
-      if (hit && hit.frac[0] >= 0 && hit.frac[0] <= 1 && hit.frac[1] >= 0 && hit.frac[1] <= 1) {
+      const [hx, hy] = hit?.frac ?? [-1, -1];
+      if (hit && (doc.kind === "dwg" || (hx >= 0 && hx <= 1 && hy >= 0 && hy <= 1))) {
         setCursorFrac(hit.frac);
         if (drawingRegion && regionPoints.length >= 3) {
           const firstX = hit.pageRect.x + regionPoints[0][0] * hit.pageRect.w;
@@ -551,7 +759,7 @@ export function DrawingCanvas({
       onPointerCancel={handlePointerUp}
       onContextMenu={handleContextMenu}
       className={`relative flex-1 bg-slate-100 dark:bg-slate-950 blueprint-dots overflow-hidden select-none ${
-        drawingRegion
+        drawingRegion || picking
           ? "cursor-crosshair"
           : dragging
           ? "cursor-grabbing"
@@ -559,13 +767,19 @@ export function DrawingCanvas({
       }`}
     >
       <canvas ref={canvasRef} className="w-full h-full block" />
+      <canvas ref={overlayRef} className="absolute inset-0 w-full h-full pointer-events-none" />
 
       {/* Top instruction toast while drawing polygon region */}
       {drawingRegion && (
         <div className="absolute top-3 left-1/2 -translate-x-1/2 flex items-center gap-3 px-3.5 py-2 rounded-xl bg-slate-900/92 text-slate-50 text-xs shadow-lg border border-slate-700/80 backdrop-blur">
           <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
           <span>
-            Bấm lên bản vẽ để chấm điểm ({regionPoints.length} điểm) · Bấm lại điểm đầu để đóng vùng ·{" "}
+            {rectRegion
+              ? regionPoints.length === 0
+                ? "Bấm góc thứ nhất của hình chữ nhật"
+                : "Bấm góc đối diện để hoàn tất"
+              : `Bấm lên bản vẽ để chấm điểm (${regionPoints.length} điểm) · Bấm lại điểm đầu để đóng vùng`}{" "}
+            ·{" "}
             <kbd className="px-1 py-0.5 rounded bg-slate-800 text-[10px]">Chuột phải</kbd> bỏ điểm ·{" "}
             <kbd className="px-1 py-0.5 rounded bg-slate-800 text-[10px]">Esc</kbd> huỷ
           </span>
@@ -599,9 +813,16 @@ export function DrawingCanvas({
         ) : (
           <>
             <span>
-              DWG · {doc.data.segments.length.toLocaleString("vi-VN")} /{" "}
+              DWG · {(dwgFull && full ? full.lines.length / 5 : doc.data.segments.length).toLocaleString("vi-VN")} /{" "}
               {doc.data.totalSegments.toLocaleString("vi-VN")} đoạn nét · {doc.data.layers.length} lớp
             </span>
+            {scanning && <span className="text-amber-600 dark:text-amber-400">Đang quét vùng…</span>}
+            {scannedLines && (
+              <span className="text-emerald-600 dark:text-emerald-400">
+                Trong vùng: {(scannedLines.length / 5).toLocaleString("vi-VN")} nét
+              </span>
+            )}
+            {fullLoading && <span className="text-amber-600 dark:text-amber-400">Đang tải đầy đủ nét…</span>}
           </>
         )}
       </div>

@@ -2,7 +2,7 @@
 
 use super::entities::Builder;
 use super::shapes::Map;
-use super::{Fill, MAX_SEGMENTS, Segment};
+use super::{Fill, HatchArea, MAX_SEGMENTS, Segment};
 
 type Edge = ([f64; 2], [f64; 2]);
 
@@ -60,9 +60,13 @@ impl Builder {
             *map
         };
         let first = self.out.segments.len();
+        let mut loops = Vec::new();
         for path in &hatch.paths {
+            let start = self.out.segments.len();
             self.boundary(&map, layer, path);
+            loops.push(self.out.segments[start..].iter().map(|s| [s.from, s.to]).collect());
         }
+        self.out.hatches.push(HatchArea { layer, pattern: hatch.pattern.name.clone(), loops });
         let edges: Vec<Edge> = self.out.segments[first..]
             .iter()
             .map(|s| (s.from.map(f64::from), s.to.map(f64::from)))
@@ -186,7 +190,7 @@ fn pattern_lines(
 }
 
 /// The area inside the edges, cut into horizontal slabs.
-fn trapeziums(edges: &[Edge]) -> Vec<[[f64; 2]; 4]> {
+pub(super) fn trapeziums(edges: &[Edge]) -> Vec<[[f64; 2]; 4]> {
     if edges.len() > MAX_HATCH_EDGES {
         return Vec::new();
     }

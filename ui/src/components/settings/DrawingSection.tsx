@@ -25,11 +25,15 @@ const PDF_QUALITY_OPTIONS = [
 interface DrawingSectionProps {
   pdfLongSide: number;
   onChangePdfLongSide: (longSide: number) => void;
+  dwgFull: boolean;
+  onChangeDwgFull: (full: boolean) => void;
 }
 
 export function DrawingSection({
   pdfLongSide,
   onChangePdfLongSide,
+  dwgFull,
+  onChangeDwgFull,
 }: DrawingSectionProps) {
   return (
     <div>
@@ -102,6 +106,38 @@ export function DrawingSection({
           );
         })}
       </div>
+
+      <fieldset className="mt-6">
+        <legend className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
+          Nét vẽ DWG
+        </legend>
+        {[
+          {
+            full: false,
+            label: "Theo vùng đang xem",
+            desc: "Nhẹ và nhanh. Nét ngắn hiện ra khi phóng to.",
+          },
+          {
+            full: true,
+            label: "Đầy đủ toàn bộ",
+            desc: "Vẽ mọi nét. Bản vẽ lớn tốn nhiều bộ nhớ và hiện dần, chậm hơn.",
+          },
+        ].map((opt) => (
+          <label key={opt.label} className="mt-3 flex gap-2.5 cursor-pointer">
+            <input
+              type="radio"
+              name="dwg-detail"
+              className="mt-0.5 accent-emerald-600"
+              checked={dwgFull === opt.full}
+              onChange={() => onChangeDwgFull(opt.full)}
+            />
+            <span>
+              <span className="block text-[13px] text-slate-900 dark:text-slate-100">{opt.label}</span>
+              <span className="block text-xs text-slate-500 dark:text-slate-400">{opt.desc}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
     </div>
   );
 }

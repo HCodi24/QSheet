@@ -19,6 +19,8 @@ interface SettingsModalProps {
   dark: boolean;
   isNative: boolean;
   pdfLongSide: number;
+  dwgFull: boolean;
+  onChangeDwgFull: (full: boolean) => void;
   appVersion: string;
   updateState: UpdateUiState;
   onClose: () => void;
@@ -46,6 +48,8 @@ export function SettingsModal({
   dark,
   isNative,
   pdfLongSide,
+  dwgFull,
+  onChangeDwgFull,
   appVersion,
   updateState,
   onClose,
@@ -139,6 +143,8 @@ export function SettingsModal({
               <DrawingSection
                 pdfLongSide={pdfLongSide}
                 onChangePdfLongSide={onChangePdfLongSide}
+                dwgFull={dwgFull}
+                onChangeDwgFull={onChangeDwgFull}
               />
             )}
             {section === "shortcuts" && <ShortcutsSection />}

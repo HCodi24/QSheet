@@ -1,7 +1,14 @@
-import { Download, Layers, LayoutGrid, Ruler, Settings } from "lucide-react";
+import {
+  Download,
+  Layers,
+  LayoutGrid,
+  Paintbrush,
+  Ruler,
+  Settings,
+} from "lucide-react";
 import { QSheetSpinner } from "./QSheetLoader";
 
-export type SidebarTab = "beam" | "wall" | "dwg";
+export type SidebarTab = "beam" | "wall" | "dwg" | "paint";
 
 interface LeftSidebarProps {
   activeTab: SidebarTab;
@@ -48,12 +55,13 @@ export function LeftSidebar({
       hint: hasDwg ? `${dwgLayerCount}` : undefined,
       icon: Layers,
     },
+    { id: "paint", label: "Tô màu", icon: Paintbrush },
   ];
 
   return (
     <nav
       aria-label="Phân hệ bóc tách"
-      className="w-12 shrink-0 flex flex-col items-center justify-between py-2 bg-white dark:bg-slate-900 select-none z-10"
+      className="relative w-12 shrink-0 flex flex-col items-center justify-between py-2 bg-white dark:bg-slate-900 select-none z-30"
     >
       <div className="w-full flex flex-col items-center gap-1">
         {items.map(({ id, label, hint, icon: Icon }) => {

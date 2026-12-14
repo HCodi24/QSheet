@@ -4,7 +4,7 @@ use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::State;
-use tool_excel::core::{dwg, pdf, thongKeDam, thongKeTuong};
+use tool_excel::core::{dwg, pdf, thongKeDam, thongKeTuong, toTuong};
 
 struct AppState {
     pdf_renderer: Mutex<pdf::Renderer>,
@@ -225,13 +225,117 @@ fn dwg_view(
     pixel: f32,
     state: State<'_, AppState>,
 ) -> Result<Vec<DwgSegmentDto>, String> {
-    let held = state.drawing.lock().map_err(|e| e.to_string())?;
-    match held.as_ref() {
-        Some((open, drawing)) if *open == path => Ok(dwg::visible(&drawing.segments, window, pixel, 120_000)
+    with_drawing(&state, &path, |drawing| {
+        dwg::visible(&drawing.segments, window, pixel, 120_000)
             .map(segment_dto)
-            .collect()),
-        _ => Err("Bản vẽ này không còn mở".into()),
+            .collect()
+    })
+}
+
+/// Every line of a drawing, packed as `dwg::pack` lays them out.
+#[tauri::command(async)]
+fn dwg_all(path: String, state: State<'_, AppState>) -> Result<tauri::ipc::Response, String> {
+    with_drawing(&state, &path, |drawing| {
+        tauri::ipc::Response::new(dwg::pack(&drawing.segments))
+    })
+}
+
+/// Every line of a drawing that reaches into `polygon`, packed like `dwg_all`.
+#[tauri::command(async)]
+fn dwg_region(
+    path: String,
+    polygon: Vec<[f32; 2]>,
+    state: State<'_, AppState>,
+) -> Result<tauri::ipc::Response, String> {
+    with_drawing(&state, &path, |drawing| {
+        tauri::ipc::Response::new(dwg::pack(dwg::within(&drawing.segments, &polygon)))
+    })
+}
+
+#[derive(Serialize, serde::Deserialize)]
+struct PaintSymbolDto {
+    layer: String,
+    pattern: String,
+}
+
+impl From<PaintSymbolDto> for toTuong::Symbol {
+    fn from(s: PaintSymbolDto) -> Self {
+        Self { layer: s.layer, pattern: s.pattern }
     }
+}
+
+#[derive(Serialize)]
+struct PaintedWallDto {
+    width: u32,
+    opening: bool,
+    quads: Vec<[[f32; 2]; 4]>,
+}
+
+#[derive(Serialize)]
+struct PaintedDto {
+    walls: Vec<PaintedWallDto>,
+    other: usize,
+}
+
+/// The symbol of the hatch at `point` (drawing coordinates), if there is one.
+#[tauri::command(async)]
+fn dwg_pick(
+    path: String,
+    point: [f32; 2],
+    state: State<'_, AppState>,
+) -> Result<Option<PaintSymbolDto>, String> {
+    with_drawing(&state, &path, |drawing| {
+        toTuong::pick(drawing, point).map(|s| PaintSymbolDto { layer: s.layer, pattern: s.pattern })
+    })
+}
+
+#[tauri::command(async)]
+fn dwg_paint(
+    path: String,
+    polygon: Vec<[f32; 2]>,
+    symbols: Vec<PaintSymbolDto>,
+    state: State<'_, AppState>,
+) -> Result<PaintedDto, String> {
+    let symbols: Vec<toTuong::Symbol> = symbols.into_iter().map(Into::into).collect();
+    with_drawing(&state, &path, |drawing| {
+        let painted = toTuong::paint(drawing, &polygon, &symbols);
+        PaintedDto {
+            walls: painted.walls.into_iter().map(|w| PaintedWallDto { width: w.width, opening: w.opening, quads: w.quads }).collect(),
+            other: painted.other,
+        }
+    })
+}
+
+/// Saves a copy of the drawing with the colouring on new layers.
+#[tauri::command(async)]
+fn dwg_paint_export(
+    path: String,
+    output: String,
+    polygon: Vec<[f32; 2]>,
+    symbols: Vec<PaintSymbolDto>,
+    colours: [[u8; 3]; 2],
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    let symbols: Vec<toTuong::Symbol> = symbols.into_iter().map(Into::into).collect();
+    let walls = with_drawing(&state, &path, |drawing| toTuong::paint(drawing, &polygon, &symbols).walls)?;
+    toTuong::export::write(path.as_ref(), output.as_ref(), &walls, colours)?;
+    Ok(walls.len())
+}
+
+/// Runs `use_it` on the drawing at `path`, reading it again if another tab's drawing is held.
+fn with_drawing<T>(
+    state: &AppState,
+    path: &str,
+    use_it: impl FnOnce(&dwg::Drawing) -> T,
+) -> Result<T, String> {
+    let mut held = state.drawing.lock().map_err(|e| e.to_string())?;
+    let drawing = match held.take() {
+        Some((open, drawing)) if open == path => drawing,
+        _ => dwg::read(std::path::Path::new(path))?,
+    };
+    let result = use_it(&drawing);
+    *held = Some((path.to_string(), drawing));
+    Ok(result)
 }
 
 #[tauri::command]
@@ -399,6 +503,11 @@ pub fn run() {
             render_pdf_page,
             read_dwg_file,
             dwg_view,
+            dwg_all,
+            dwg_region,
+            dwg_pick,
+            dwg_paint,
+            dwg_paint_export,
             scan_beam_codes,
             list_beam_columns,
             check_schedule_columns,

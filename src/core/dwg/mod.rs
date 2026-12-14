@@ -37,7 +37,16 @@ pub struct Label {
     pub layer: u16,
 }
 
+/// One hatch entity as placed in the drawing: its pattern and the outlines that bound it.
+pub struct HatchArea {
+    pub layer: u16,
+    pub pattern: String,
+    /// Each boundary path as its straight edges; a point is in the hatch by the even-odd rule.
+    pub loops: Vec<Vec<[[f32; 2]; 2]>>,
+}
+
 pub struct Drawing {
+    pub hatches: Vec<HatchArea>,
     pub segments: Vec<Segment>,
     pub labels: Vec<Label>,
     pub fills: Vec<Fill>,
@@ -78,6 +87,58 @@ pub fn visible(
         .take(limit)
 }
 
+/// Even-odd rule: a ray to the right crosses the edges an odd number of times.
+pub fn inside<'a>([x, y]: [f32; 2], edges: impl IntoIterator<Item = &'a [[f32; 2]; 2]>) -> bool {
+    edges
+        .into_iter()
+        .filter(|[a, b]| (a[1] > y) != (b[1] > y) && x < a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]))
+        .count()
+        % 2
+        == 1
+}
+
+/// Every line that has any part inside `polygon` (drawing coordinates), however short.
+pub fn within<'a>(segments: &'a [Segment], polygon: &'a [[f32; 2]]) -> impl Iterator<Item = &'a Segment> {
+    let bounds = polygon.iter().fold(
+        [f32::MAX, f32::MAX, f32::MIN, f32::MIN],
+        |[left, bottom, right, top], &[x, y]| [left.min(x), bottom.min(y), right.max(x), top.max(y)],
+    );
+    let edges = move || polygon.iter().zip(polygon.iter().cycle().skip(1));
+    let outline: Vec<[[f32; 2]; 2]> = edges().map(|(&a, &b)| [a, b]).collect();
+    let side = |a: [f32; 2], b: [f32; 2], p: [f32; 2]| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+    segments.iter().filter(move |s| {
+        s.from[0].max(s.to[0]) >= bounds[0]
+            && s.from[0].min(s.to[0]) <= bounds[2]
+            && s.from[1].max(s.to[1]) >= bounds[1]
+            && s.from[1].min(s.to[1]) <= bounds[3]
+            && (inside(s.from, &outline)
+                || inside(s.to, &outline)
+                // Both ends outside: the line may still cross the region.
+                || edges().any(|(&a, &b)| {
+                    side(a, b, s.from) * side(a, b, s.to) < 0.0 && side(s.from, s.to, a) * side(s.from, s.to, b) < 0.0
+                }))
+    })
+}
+
+/// Every line as five little-endian `f32`: x1, y1, x2, y2, layer. Millions of lines are too many
+/// to send to the window as JSON.
+pub fn pack<'a>(segments: impl IntoIterator<Item = &'a Segment>) -> Vec<u8> {
+    segments
+        .into_iter()
+        .flat_map(|s| [s.from[0], s.from[1], s.to[0], s.to[1], f32::from(s.layer)])
+        .flat_map(f32::to_le_bytes)
+        .collect()
+}
+
+/// The area bounded by `edges` as trapeziums, holes left out.
+pub fn fill(edges: &[[[f32; 2]; 2]]) -> Vec<[[f32; 2]; 4]> {
+    let edges: Vec<_> = edges.iter().map(|[a, b]| (a.map(f64::from), b.map(f64::from))).collect();
+    hatch::trapeziums(&edges)
+        .into_iter()
+        .map(|corners| corners.map(|p| p.map(|v| v as f32)))
+        .collect()
+}
+
 pub fn read(path: &Path) -> Result<Drawing, String> {
     let document = DwgReader::from_file(path)
         .and_then(|mut reader| reader.read())
@@ -86,6 +147,7 @@ pub fn read(path: &Path) -> Result<Drawing, String> {
         folder: path.parent().map(Path::to_path_buf).unwrap_or_default(),
         loaded: HashMap::new(),
         out: Drawing {
+            hatches: Vec::new(),
             segments: Vec::new(),
             labels: Vec::new(),
             fills: Vec::new(),
@@ -118,6 +180,28 @@ pub fn read(path: &Path) -> Result<Drawing, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pack_writes_five_numbers_a_line() {
+        let segments = [Segment { from: [1.0, 2.0], to: [3.0, 4.0], layer: 5, gap: 0.0 }];
+        let numbers: Vec<f32> = pack(&segments).chunks(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
+        assert_eq!(numbers, [1.0, 2.0, 3.0, 4.0, 5.0]);
+    }
+
+    #[test]
+    fn a_region_keeps_every_line_that_reaches_into_it() {
+        let line = |from, to| Segment { from, to, layer: 0, gap: 0.0 };
+        let segments = [
+            line([1.0, 1.0], [1.1, 1.0]),   // tiny, inside
+            line([-5.0, 5.0], [15.0, 5.0]), // crosses, both ends outside
+            line([9.0, 9.0], [20.0, 20.0]), // one end inside
+            line([20.0, 0.0], [30.0, 0.0]), // away
+            line([-1.0, 8.0], [2.0, 12.0]), // in the bounds of the corner, outside the outline
+        ];
+        let triangle_cut = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [2.0, 10.0], [0.0, 8.0]];
+        let kept: Vec<f32> = within(&segments, &triangle_cut).map(|s| s.from[0]).collect();
+        assert_eq!(kept, [1.0, -5.0, 9.0]);
+    }
 
     #[test]
     fn a_view_keeps_short_lines_near_it_only() {

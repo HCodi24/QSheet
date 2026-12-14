@@ -98,4 +98,18 @@ export type ActiveDoc =
   | { kind: "pdf"; info: PdfInfo }
   | { kind: "dwg"; data: DwgPayload };
 
-export type RegionTarget = "beam" | "wall";
+/** How a region is picked: corner by corner, or two opposite corners of a rectangle. */
+export type RegionShape = "polygon" | "rect";
+
+/** What marks a wall to colour: hatches of this pattern on this layer. */
+export interface PaintSymbol {
+  layer: string;
+  pattern: string;
+}
+
+export interface PaintedWalls {
+  walls: Array<{ width: number; opening: boolean; quads: [number, number][][] }>;
+  other: number;
+}
+
+export type RegionTarget = "beam" | "wall" | "paint";
