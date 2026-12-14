@@ -447,6 +447,7 @@ mod tests {
             rectangle(50_000.0, 0.0, 3000.0, 200.0), // outside the region
         ];
         let drawing = Drawing {
+            paint: Vec::new(),
             hatches: vec![HatchArea { layer: 0, pattern: "ANSI31".into(), loops }],
             segments: Vec::new(),
             labels: Vec::new(),

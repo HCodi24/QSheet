@@ -116,6 +116,14 @@ struct DwgLabelDto {
     layer: u16,
 }
 
+/// Wall colouring already saved in the file.
+#[derive(Serialize)]
+struct SavedPaintDto {
+    layer: u16,
+    colour: String,
+    quads: Vec<[[f32; 2]; 4]>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DwgPayloadDto {
@@ -126,6 +134,7 @@ struct DwgPayloadDto {
     total_segments: usize,
     segments: Vec<DwgSegmentDto>,
     labels: Vec<DwgLabelDto>,
+    painted: Vec<SavedPaintDto>,
     skipped: usize,
     truncated: bool,
     missing: Vec<String>,
@@ -192,7 +201,17 @@ fn read_dwg_file(
             layer: l.layer,
         })
         .collect();
+    let painted = drawing
+        .paint
+        .iter()
+        .map(|&(layer, [r, g, b])| SavedPaintDto {
+            layer,
+            colour: format!("#{r:02x}{g:02x}{b:02x}"),
+            quads: drawing.fills.iter().filter(|f| f.layer == layer).map(|f| f.corners).collect(),
+        })
+        .collect();
     let payload = DwgPayloadDto {
+        painted,
         name: file_name(&pb),
         path: path.clone(),
         bounds: drawing.bounds,

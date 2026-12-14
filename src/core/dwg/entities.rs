@@ -98,7 +98,10 @@ impl Builder {
                 EntityType::Solid(s) => {
                     let c = |v: &acadrust::types::Vector3| [v.x, v.y];
                     let p = [c(&s.first_corner), c(&s.second_corner), c(&s.fourth_corner), c(&s.third_corner)];
-                    self.path(map, layer, &p, true);
+                    // An outline round saved paint would clutter the plan and pass for a door frame.
+                    if !self.out.layers[usize::from(layer)].starts_with(super::PAINT_LAYER) {
+                        self.path(map, layer, &p, true);
+                    }
                     let q = p.map(|[x, y]| map.apply(x, y).map(|v| v as f32));
                     self.out.fills.push(Fill { corners: q, layer });
                 }

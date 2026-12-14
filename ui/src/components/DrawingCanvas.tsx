@@ -405,11 +405,14 @@ export function DrawingCanvas({
         ctx.fillStyle = dark ? "#e2e8f0" : "#0f172a";
         for (const lbl of doc.data.labels) {
           if (hiddenLayers.has(lbl.layer)) continue;
-          const pxSize = Math.max(9, Math.min(22, lbl.height * baseScale));
-          if (pxSize < 8) continue;
+          // True to scale, as CAD shows it; too small to read is left out rather than enlarged.
+          const pxSize = lbl.height * baseScale;
+          if (pxSize < 3) continue;
+          // Text starts at its point and may run either way once rotated.
+          const reach = pxSize * lbl.text.length;
           const x = ox + lbl.at[0] * baseScale;
           const y = oy - lbl.at[1] * baseScale;
-          if (x < -120 || x > cw + 120 || y < -40 || y > ch + 40) continue;
+          if (x < -reach || x > cw + reach || y < -reach || y > ch + reach) continue;
           ctx.save();
           ctx.translate(x, y);
           if (lbl.rotation) ctx.rotate(-lbl.rotation);
@@ -498,6 +501,23 @@ export function DrawingCanvas({
       if (!ctx || !pageRect) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
+      if (doc.kind === "dwg" && doc.data.painted?.length) {
+        const { scale, ox, oy } = dwgTransform(doc.data.bounds, cw, ch);
+        ctx.save();
+        ctx.globalAlpha = 0.6;
+        for (const saved of doc.data.painted) {
+          if (hiddenLayers.has(saved.layer)) continue;
+          ctx.fillStyle = saved.colour;
+          ctx.beginPath();
+          for (const quad of saved.quads) {
+            quad.forEach(([x, y], i) => ctx[i ? "lineTo" : "moveTo"](ox + x * scale, oy - y * scale));
+            ctx.closePath();
+          }
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
       if (painted && doc.kind === "dwg") {
         const { scale, ox, oy } = dwgTransform(doc.data.bounds, cw, ch);
         ctx.save();
@@ -578,7 +598,7 @@ export function DrawingCanvas({
     const ro = new ResizeObserver(render);
     ro.observe(container);
     return () => ro.disconnect();
-  }, [doc, imageReady, zoom, pan, drawingRegion, rectRegion, regionPoints, regionClosed, cursorFrac, hoverSnap, painted, paintColours]);
+  }, [doc, imageReady, zoom, pan, drawingRegion, rectRegion, regionPoints, regionClosed, cursorFrac, hoverSnap, painted, paintColours, hiddenLayers]);
 
   function toPageFraction(clientX: number, clientY: number): { frac: Spot; px: { x: number; y: number }; pageRect: { x: number; y: number; w: number; h: number } } | null {
     const container = containerRef.current;

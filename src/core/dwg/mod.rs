@@ -13,6 +13,8 @@ use std::path::Path;
 
 const MAX_SEGMENTS: usize = 20_000_000;
 const MAX_DEPTH: u32 = 6;
+/// Layers holding the wall colouring this app saves; their solids are paint, not linework.
+pub const PAINT_LAYER: &str = "QS_TUONG_";
 
 pub struct Segment {
     pub from: [f32; 2],
@@ -46,6 +48,8 @@ pub struct HatchArea {
 }
 
 pub struct Drawing {
+    /// The paint layers found, with their colour.
+    pub paint: Vec<(u16, [u8; 3])>,
     pub hatches: Vec<HatchArea>,
     pub segments: Vec<Segment>,
     pub labels: Vec<Label>,
@@ -147,6 +151,7 @@ pub fn read(path: &Path) -> Result<Drawing, String> {
         folder: path.parent().map(Path::to_path_buf).unwrap_or_default(),
         loaded: HashMap::new(),
         out: Drawing {
+            paint: Vec::new(),
             hatches: Vec::new(),
             segments: Vec::new(),
             labels: Vec::new(),
@@ -160,6 +165,14 @@ pub fn read(path: &Path) -> Result<Drawing, String> {
     };
     builder.entities(&document, document.model_space_entities(), &Map::IDENTITY, 0);
     let mut out = builder.out;
+    for (index, name) in out.layers.iter().enumerate() {
+        if !name.starts_with(PAINT_LAYER) {
+            continue;
+        }
+        if let Some(acadrust::types::Color::Rgb { r, g, b }) = document.layers.get(name).map(|l| l.color) {
+            out.paint.push((index as u16, [r, g, b]));
+        }
+    }
     if out.segments.is_empty() {
         return Err("Bản vẽ không có đường nét nào trong model space".into());
     }

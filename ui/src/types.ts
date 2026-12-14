@@ -88,6 +88,8 @@ export interface DwgPayload {
   totalSegments: number;
   segments: DwgSegment[];
   labels: DwgLabel[];
+  /** Wall colouring already saved in the file. */
+  painted?: Array<{ layer: number; colour: string; quads: [number, number][][] }>;
   skipped: number;
   truncated: boolean;
   missing: string[];

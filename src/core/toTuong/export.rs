@@ -1,6 +1,7 @@
 //! Writes the colouring into a copy of the drawing, one new layer per wall width.
 
 use super::Wall;
+use crate::core::dwg::PAINT_LAYER;
 use acadrust::entities::Solid;
 use acadrust::tables::Layer;
 use acadrust::types::{Color, Transparency, Vector3};
@@ -21,7 +22,7 @@ pub fn write(source: &Path, output: &Path, walls: &[Wall], colours: [[u8; 3]; 2]
         if quads.peek().is_none() {
             continue;
         }
-        let name = format!("QS_TUONG_{width}");
+        let name = format!("{PAINT_LAYER}{width}");
         // A drawing painted before already has the layer.
         let _ = document.layers.add(Layer::with_color(name.clone(), Color::from_rgb(r, g, b)));
         for quad in quads {
