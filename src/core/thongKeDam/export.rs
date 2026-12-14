@@ -209,7 +209,7 @@ pub fn collect(
         }
         titles.insert(title);
         if with_shapes && picture.is_none() {
-            picture = Some(raster::grey(&renderer.render(pdf, page - 1, SHARP_SIDE)?.image));
+            picture = Some(raster::grey_png(&renderer.png(pdf, page - 1, SHARP_SIDE)?)?);
         }
         for (row, members, beams) in rows {
             let shape = match &picture {

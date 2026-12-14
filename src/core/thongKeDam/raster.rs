@@ -3,7 +3,6 @@
 
 use crate::core::ocr::{Grey, Ocr, Word};
 use crate::core::thongKeDam::table::{Area, Row, VALUE_COUNT};
-use eframe::egui::ColorImage;
 use pdf_extract::Document;
 use std::io::Cursor;
 use std::rc::Rc;
@@ -51,14 +50,6 @@ pub fn has_pictures(document: &Document, number: u32) -> bool {
             })
         })
     })
-}
-
-pub fn grey(image: &ColorImage) -> Grey {
-    Grey {
-        width: image.size[0],
-        height: image.size[1],
-        pixels: image.pixels.iter().map(|p| p.r().min(p.g()).min(p.b())).collect(),
-    }
 }
 
 /// Decodes a rendered page straight to grey: at `SIDE` a colour copy would be 200 MB.

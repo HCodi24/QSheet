@@ -5,12 +5,9 @@ edition = "2024"
 
 [dependencies]
 acadrust = "0.6.9"
-eframe = "0.35.0"
-egui_extras = "0.35.0"
 pdf-extract = "0.12.1"
 png = "0.18.1"
 regex = "1.13.2"
-rfd = "0.18.0"
 rust_xlsxwriter = "0.105.0"
 windows = { version = "0.101.0", features = ["Data_Pdf", "Globalization", "Graphics_Imaging", "Media_Ocr", "Storage", "Storage_Streams", "Foundation"] }
 

@@ -1,57 +1,13 @@
-//! Page rendering with the PDF engine built into Windows, on a background thread.
+//! Page rendering with the PDF engine built into Windows.
 
-use eframe::egui::{ColorImage, Context};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver, Sender};
 use windows::core::HSTRING;
 use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
 use windows::Storage::StorageFile;
 use windows::Storage::Streams::{DataReader, InMemoryRandomAccessStream};
 
-/// Longest side of the quick render shown first, then of the sharp one for zooming (texture limit 8192).
-/// shortcut: fixed resolutions, render only the visible region if deeper zoom must stay sharp.
-const PREVIEW_SIDE: f32 = 3000.0;
+/// Longest side for sharp rendering when cropping rebar shapes.
 pub const SHARP_SIDE: f32 = 6000.0;
-
-pub struct Page {
-    pub image: ColorImage,
-    pub page_count: u32,
-    /// False for the preview, true for the sharp render that follows it.
-    pub sharp: bool,
-}
-
-pub type Request = (PathBuf, u32);
-pub type Reply = (Request, Result<Page, String>);
-
-/// Starts the render thread. It ends when the returned sender is dropped.
-pub fn spawn(ctx: Context) -> (Sender<Request>, Receiver<Reply>) {
-    let (request_tx, request_rx) = channel::<Request>();
-    let (reply_tx, reply_rx) = channel();
-    std::thread::spawn(move || {
-        let mut renderer = Renderer::default();
-        let mut pending = None;
-        while let Some(mut request) = pending.take().or_else(|| request_rx.recv().ok()) {
-            // Only the newest request matters when the user flips pages quickly.
-            while let Ok(newer) = request_rx.try_recv() {
-                request = newer;
-            }
-            for long_side in [PREVIEW_SIDE, SHARP_SIDE] {
-                let result = renderer.render(&request.0, request.1, long_side);
-                let failed = result.is_err();
-                if reply_tx.send((request.clone(), result)).is_err() {
-                    return;
-                }
-                ctx.request_repaint();
-                // Skip the slow sharp render once the user has moved on.
-                pending = request_rx.try_recv().ok();
-                if failed || pending.is_some() {
-                    break;
-                }
-            }
-        }
-    });
-    (request_tx, reply_rx)
-}
 
 fn open_document(path: &Path) -> windows::core::Result<PdfDocument> {
     let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path.as_os_str()))?.join()?;
@@ -96,18 +52,6 @@ impl Default for Renderer {
 }
 
 impl Renderer {
-    pub fn render(&mut self, path: &Path, index: u32, long_side: f32) -> Result<Page, String> {
-        let png = self.png(path, index, long_side)?;
-        let icon = eframe::icon_data::from_png_bytes(&png).map_err(|e| e.to_string())?;
-        let size = [icon.width as usize, icon.height as usize];
-        let (_, document) = self.open.as_ref().expect("just rendered");
-        Ok(Page {
-            image: ColorImage::from_rgba_unmultiplied(size, &icon.rgba),
-            sharp: long_side > PREVIEW_SIDE,
-            page_count: document.PageCount().map_err(|e| e.to_string())?,
-        })
-    }
-
     /// Opens the PDF (if not already open) and returns its total page count.
     pub fn page_count(&mut self, path: &Path) -> Result<u32, String> {
         let text = |e: windows::core::Error| e.to_string();
@@ -140,13 +84,19 @@ impl Renderer {
     }
 }
 
-/// Read from the PNG header, without decoding the picture.
-fn longest_side(png: &[u8]) -> Result<u32, String> {
+/// Read PNG width and height from the header, without decoding the picture.
+fn png_dimensions(png: &[u8]) -> Result<(u32, u32), String> {
     let side = |at: usize| png.get(at..at + 4)?.try_into().ok().map(u32::from_be_bytes);
     match (side(16), side(20)) {
-        (Some(width), Some(height)) => Ok(width.max(height)),
+        (Some(width), Some(height)) => Ok((width, height)),
         _ => Err("ảnh trang bị lỗi".into()),
     }
+}
+
+/// Read from the PNG header, without decoding the picture.
+fn longest_side(png: &[u8]) -> Result<u32, String> {
+    let (width, height) = png_dimensions(png)?;
+    Ok(width.max(height))
 }
 
 #[cfg(test)]
@@ -184,14 +134,14 @@ mod tests {
         std::fs::write(&bad, "not a pdf").unwrap();
 
         let mut renderer = Renderer::default();
-        let page = renderer.render(&good, 0, SHARP_SIDE).unwrap();
-        assert!(page.sharp);
-        assert_eq!(page.page_count, 1);
+        assert_eq!(renderer.page_count(&good).unwrap(), 1);
+        let png = renderer.png(&good, 0, SHARP_SIDE).unwrap();
+        let (width, height) = png_dimensions(&png).unwrap();
         // Rounding may lose a pixel or two after the display-scale correction.
-        assert!(page.image.size[0].abs_diff(6000) <= 6, "{:?}", page.image.size);
-        assert!(page.image.size[1].abs_diff(3000) <= 6, "{:?}", page.image.size);
-        assert!(renderer.render(&good, 5, PREVIEW_SIDE).is_err());
-        assert!(renderer.render(&bad, 0, PREVIEW_SIDE).is_err());
+        assert!(width.abs_diff(6000) <= 6, "width={width}");
+        assert!(height.abs_diff(3000) <= 6, "height={height}");
+        assert!(renderer.png(&good, 5, 3000.0).is_err());
+        assert!(renderer.png(&bad, 0, 3000.0).is_err());
     }
 
     /// Manual timing check: set TEST_PDF to a real file and run with `--ignored`.
@@ -200,17 +150,19 @@ mod tests {
     fn renders_real_file() {
         let path = PathBuf::from(std::env::var("TEST_PDF").unwrap());
         let mut renderer = Renderer::default();
+        let page_count = renderer.page_count(&path).unwrap();
         for (index, side) in [0, 11, 113]
             .into_iter()
-            .flat_map(|i| [(i, PREVIEW_SIDE), (i, SHARP_SIDE)])
+            .flat_map(|i| [(i, 3000.0), (i, SHARP_SIDE)])
         {
             let start = std::time::Instant::now();
-            let page = renderer.render(&path, index, side).unwrap();
+            let png = renderer.png(&path, index, side).unwrap();
+            let size = png_dimensions(&png).unwrap();
             println!(
                 "page {} of {}: {:?} in {:?}",
                 index + 1,
-                page.page_count,
-                page.image.size,
+                page_count,
+                size,
                 start.elapsed()
             );
         }
