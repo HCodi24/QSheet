@@ -26,9 +26,17 @@
       "csp": null
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDk0ODhEMEYwMjU0QUVDOEYKUldTUDdFb2w4TkNJbEFFVmtZeVRnWFZldlRvMjBEMHU1dTBiV2pyWlQwdnFPL0M5SHpMeTJvcTcK",
+      "endpoints": ["https://github.com/HCodi24/QSheet/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
+  },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "createUpdaterArtifacts": true,
+    "targets": ["nsis"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

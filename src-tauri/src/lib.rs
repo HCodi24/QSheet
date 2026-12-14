@@ -389,6 +389,7 @@ fn measure_walls(
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState {
             pdf_renderer: Mutex::new(pdf::Renderer::default()),
             drawing: Mutex::new(None),
