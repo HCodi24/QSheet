@@ -21,6 +21,8 @@ interface SettingsModalProps {
   pdfLongSide: number;
   dwgFull: boolean;
   onChangeDwgFull: (full: boolean) => void;
+  autocadColours: boolean;
+  onChangeAutocadColours: (on: boolean) => void;
   appVersion: string;
   updateState: UpdateUiState;
   onClose: () => void;
@@ -50,6 +52,8 @@ export function SettingsModal({
   pdfLongSide,
   dwgFull,
   onChangeDwgFull,
+  autocadColours,
+  onChangeAutocadColours,
   appVersion,
   updateState,
   onClose,
@@ -145,6 +149,8 @@ export function SettingsModal({
                 onChangePdfLongSide={onChangePdfLongSide}
                 dwgFull={dwgFull}
                 onChangeDwgFull={onChangeDwgFull}
+                autocadColours={autocadColours}
+                onChangeAutocadColours={onChangeAutocadColours}
               />
             )}
             {section === "shortcuts" && <ShortcutsSection />}

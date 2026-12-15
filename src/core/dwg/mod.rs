@@ -62,6 +62,8 @@ pub struct Drawing {
     pub truncated: bool,
     /// Referenced drawings (xref) that were not found next to the file.
     pub missing: Vec<String>,
+    /// The colour each layer has in the file (index-wise like `layers`), where it is a real one.
+    pub layer_colours: Vec<Option<[u8; 3]>>,
     /// Every referenced drawing the file inserts: how it was read and how many times it is placed.
     pub xrefs: Vec<Xref>,
 }
@@ -180,6 +182,7 @@ pub fn read_with(path: &Path, xref_folders: &[PathBuf]) -> Result<Drawing, Strin
             truncated: false,
             missing: Vec::new(),
             xrefs: Vec::new(),
+            layer_colours: Vec::new(),
         },
     };
     builder.entities(&document, document.model_space_entities(), &Map::IDENTITY, 0);
@@ -192,6 +195,11 @@ pub fn read_with(path: &Path, xref_folders: &[PathBuf]) -> Result<Drawing, Strin
             out.paint.push((index as u16, [r, g, b]));
         }
     }
+    out.layer_colours = out
+        .layers
+        .iter()
+        .map(|name| document.layers.get(name)?.color.rgb().map(|(r, g, b)| [r, g, b]))
+        .collect();
     if out.segments.is_empty() {
         return Err("Bản vẽ không có đường nét nào trong model space".into());
     }

@@ -159,6 +159,8 @@ struct DwgPayloadDto {
     truncated: bool,
     missing: Vec<String>,
     xrefs: Vec<XrefDto>,
+    /// "#rrggbb" per layer, or null where the file gives none.
+    layer_colours: Vec<Option<String>>,
 }
 
 #[derive(Serialize)]
@@ -277,6 +279,11 @@ fn read_dwg_file(
         skipped: drawing.skipped,
         truncated: drawing.truncated || cap < total_segments,
         missing: drawing.missing.clone(),
+        layer_colours: drawing
+            .layer_colours
+            .iter()
+            .map(|c| c.map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}")))
+            .collect(),
         xrefs: drawing
             .xrefs
             .iter()

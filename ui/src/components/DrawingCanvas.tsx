@@ -15,6 +15,26 @@ const LAYER_COLORS = [
   "#84cc16",
 ];
 
+/** One colour per layer: the file's own when asked for, else the app's palette. */
+function layerPalette(count: number, fromFile: (string | null)[] | undefined, dark: boolean) {
+  const colours: string[] = [];
+  const of: number[] = [];
+  for (let layer = 0; layer < count; layer++) {
+    let colour = LAYER_COLORS[layer % LAYER_COLORS.length];
+    const own = fromFile?.[layer];
+    if (own) {
+      // CAD's white or black is drawn on its own background and would vanish on this one.
+      const [r, g, b] = [1, 3, 5].map((i) => parseInt(own.slice(i, i + 2), 16));
+      const light = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      colour = dark ? (light < 0.2 ? "#e2e8f0" : own) : light > 0.85 ? "#0f172a" : own;
+    }
+    let at = colours.indexOf(colour);
+    if (at < 0) at = colours.push(colour) - 1;
+    of.push(at);
+  }
+  return { colours, of };
+}
+
 interface DrawingCanvasProps {
   activeTabId: string | null;
   doc: ActiveDoc;
@@ -35,6 +55,7 @@ interface DrawingCanvasProps {
   hiddenLayers: Set<number>;
   dark: boolean;
   dwgFull: boolean;
+  autocadColours: boolean;
   onZoomChange: (zoom: number) => void;
   onPanChange: (
     next:
@@ -69,6 +90,7 @@ export function DrawingCanvas({
   hiddenLayers,
   dark,
   dwgFull,
+  autocadColours,
   onZoomChange,
   onPanChange,
   onAddRegionPoint,
@@ -377,6 +399,11 @@ export function DrawingCanvas({
           now.window[3] <= detail.window[3];
         const segments = !dwgFull && covered ? detail.segments : doc.data.segments;
 
+        const styles = layerPalette(
+          doc.data.layers.length,
+          autocadColours ? doc.data.layerColours : undefined,
+          dark
+        );
         // Draw CAD vector segments grouped by layer color
         ctx.save();
         ctx.lineWidth = 1.15;
@@ -394,7 +421,7 @@ export function DrawingCanvas({
           ) {
             continue;
           }
-          ctx.strokeStyle = LAYER_COLORS[seg.layer % LAYER_COLORS.length];
+          ctx.strokeStyle = styles.colours[styles.of[seg.layer] ?? 0];
           ctx.beginPath();
           ctx.moveTo(x1, y1);
           ctx.lineTo(x2, y2);
@@ -433,7 +460,7 @@ export function DrawingCanvas({
             ctx.save();
             ctx.lineWidth = 1.15;
             // One path per colour is far quicker than one per line.
-            const paths = LAYER_COLORS.map(() => new Path2D());
+            const paths = styles.colours.map(() => new Path2D());
             for (; next < end; next += 5) {
               const layer = lines[next + 4];
               if (hiddenLayers.has(layer)) continue;
@@ -444,12 +471,12 @@ export function DrawingCanvas({
               if ((x1 < 0 && x2 < 0) || (x1 > cw && x2 > cw) || (y1 < 0 && y2 < 0) || (y1 > ch && y2 > ch)) {
                 continue;
               }
-              const path = paths[layer % LAYER_COLORS.length];
+              const path = paths[styles.of[layer] ?? 0];
               path.moveTo(x1, y1);
               path.lineTo(x2, y2);
             }
             paths.forEach((path, i) => {
-              ctx.strokeStyle = LAYER_COLORS[i];
+              ctx.strokeStyle = styles.colours[i];
               ctx.stroke(path);
             });
             if (next < lines.length) frame = requestAnimationFrame(batch);
@@ -481,6 +508,7 @@ export function DrawingCanvas({
     highlightSpot,
     hiddenLayers,
     dark,
+    autocadColours,
   ]);
 
   // The region polygon, on a canvas of its own above the drawing.

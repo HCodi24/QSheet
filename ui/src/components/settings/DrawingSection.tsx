@@ -27,6 +27,8 @@ interface DrawingSectionProps {
   onChangePdfLongSide: (longSide: number) => void;
   dwgFull: boolean;
   onChangeDwgFull: (full: boolean) => void;
+  autocadColours: boolean;
+  onChangeAutocadColours: (on: boolean) => void;
 }
 
 export function DrawingSection({
@@ -34,6 +36,8 @@ export function DrawingSection({
   onChangePdfLongSide,
   dwgFull,
   onChangeDwgFull,
+  autocadColours,
+  onChangeAutocadColours,
 }: DrawingSectionProps) {
   return (
     <div>
@@ -130,6 +134,38 @@ export function DrawingSection({
               className="mt-0.5 accent-emerald-600"
               checked={dwgFull === opt.full}
               onChange={() => onChangeDwgFull(opt.full)}
+            />
+            <span>
+              <span className="block text-[13px] text-slate-900 dark:text-slate-100">{opt.label}</span>
+              <span className="block text-xs text-slate-500 dark:text-slate-400">{opt.desc}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+
+      <fieldset className="mt-6">
+        <legend className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
+          Màu nét DWG
+        </legend>
+        {[
+          {
+            cad: false,
+            label: "Màu của app",
+            desc: "Bảng màu cố định, dễ phân biệt các layer.",
+          },
+          {
+            cad: true,
+            label: "Theo AutoCAD",
+            desc: "Màu của từng layer trong file. Màu trắng hoặc đen của CAD được đổi cho đọc được trên nền này.",
+          },
+        ].map((opt) => (
+          <label key={opt.label} className="mt-3 flex gap-2.5 cursor-pointer">
+            <input
+              type="radio"
+              name="dwg-colours"
+              className="mt-0.5 accent-emerald-600"
+              checked={autocadColours === opt.cad}
+              onChange={() => onChangeAutocadColours(opt.cad)}
             />
             <span>
               <span className="block text-[13px] text-slate-900 dark:text-slate-100">{opt.label}</span>

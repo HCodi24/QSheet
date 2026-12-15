@@ -43,6 +43,11 @@ export default function App() {
     useState<SettingsSection>("appearance");
   const [pdfLongSide, setPdfLongSide] = useState(2400);
   const [dwgFull, setDwgFull] = useState(false);
+  const [autocadColours, setAutocadColours] = useState(() => localStorage.getItem("qsheet.autocadColours") === "1");
+  const changeAutocadColours = (on: boolean) => {
+    localStorage.setItem("qsheet.autocadColours", on ? "1" : "0");
+    setAutocadColours(on);
+  };
   const [paintShape, setPaintShape] = useState<RegionShape>("polygon");
   const [lintelShape, setLintelShape] = useState<RegionShape>("polygon");
 
@@ -279,6 +284,7 @@ export default function App() {
 
             <DrawingCanvas
               dwgFull={dwgFull}
+              autocadColours={autocadColours}
               activeTabId={docs.activeTabId}
               doc={doc}
               pdfDataUrl={pdfDataUrl}
@@ -448,6 +454,8 @@ export default function App() {
         pdfLongSide={pdfLongSide}
         dwgFull={dwgFull}
         onChangeDwgFull={setDwgFull}
+        autocadColours={autocadColours}
+        onChangeAutocadColours={changeAutocadColours}
         appVersion={updater.appVersion}
         updateState={updater.updateState}
         onClose={() => setSettingsOpen(false)}

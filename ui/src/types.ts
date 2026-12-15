@@ -109,6 +109,8 @@ export interface DwgPayload {
   truncated: boolean;
   missing: string[];
   /** Referenced drawings: gắn sẵn (bound), đã nạp (loaded) or thiếu (missing). */
+  /** The colour of each layer in the file, "#rrggbb", null where it gives none. */
+  layerColours?: (string | null)[];
   xrefs?: Array<{ name: string; state: "bound" | "loaded" | "missing"; count: number }>;
 }
 
