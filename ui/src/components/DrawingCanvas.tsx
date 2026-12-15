@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Compass, FileText, Sparkles } from "lucide-react";
 import type { ActiveDoc, DwgSegment, PaintedWalls, Spot } from "../types";
-import { allDwgLines, regionDwgLines, viewDwg } from "../api";
+import { allDwgLines, dwgFills, regionDwgLines, viewDwg } from "../api";
 import { QSheetLoader } from "./QSheetLoader";
 
 const LAYER_COLORS = [
@@ -19,20 +19,25 @@ const LAYER_COLORS = [
 function layerPalette(count: number, fromFile: (string | null)[] | undefined, dark: boolean) {
   const colours: string[] = [];
   const of: number[] = [];
+  // Colours that were CAD's white or black: right for lines here, wrong for a filled area.
+  const washed: boolean[] = [];
   for (let layer = 0; layer < count; layer++) {
     let colour = LAYER_COLORS[layer % LAYER_COLORS.length];
+    let swapped = false;
     const own = fromFile?.[layer];
     if (own) {
       // CAD's white or black is drawn on its own background and would vanish on this one.
       const [r, g, b] = [1, 3, 5].map((i) => parseInt(own.slice(i, i + 2), 16));
       const light = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-      colour = dark ? (light < 0.2 ? "#e2e8f0" : own) : light > 0.85 ? "#0f172a" : own;
+      swapped = dark ? light < 0.2 : light > 0.85;
+      colour = swapped ? (dark ? "#e2e8f0" : "#0f172a") : own;
     }
     let at = colours.indexOf(colour);
     if (at < 0) at = colours.push(colour) - 1;
+    washed[at] = (washed[at] ?? false) || swapped;
     of.push(at);
   }
-  return { colours, of };
+  return { colours, of, washed };
 }
 
 interface DrawingCanvasProps {
@@ -123,6 +128,23 @@ export function DrawingCanvas({
   const [full, setFull] = useState<{ path: string; lines: Float32Array } | null>(null);
   const [fullLoading, setFullLoading] = useState(false);
   const dwgPath = doc.kind === "dwg" ? doc.data.path : null;
+  const dwgData = doc.kind === "dwg" ? doc.data : null;
+
+  // The solid fills (columns, shaded areas), fetched once per drawing.
+  const [fills, setFills] = useState<Float32Array | null>(null);
+  useEffect(() => {
+    setFills(null);
+    if (!dwgPath) return;
+    let stale = false;
+    dwgFills(dwgPath)
+      .then((data) => {
+        if (!stale) setFills(data);
+      })
+      .catch((error) => console.error(error));
+    return () => {
+      stale = true;
+    };
+  }, [dwgPath, dwgData]);
 
   useEffect(() => {
     setFull(null);
@@ -404,6 +426,41 @@ export function DrawingCanvas({
           autocadColours ? doc.data.layerColours : undefined,
           dark
         );
+
+        // Solid areas first, so the lines lie over them.
+        if (fills) {
+          const paths = styles.colours.map(() => new Path2D());
+          for (let at = 0; at + 9 <= fills.length; at += 9) {
+            const layer = fills[at + 8];
+            if (hiddenLayers.has(layer)) continue;
+            const colour = styles.of[layer] ?? 0;
+            // Drawn on the file's own black or white, a fill of the other would swamp this canvas.
+            if (autocadColours && styles.washed[colour]) continue;
+            // No allocation in here: there are over a hundred thousand fills to pass per frame.
+            let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+            for (let k = 0; k < 8; k += 2) {
+              const x = ox + fills[at + k] * baseScale;
+              const y = oy - fills[at + k + 1] * baseScale;
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
+              if (y < minY) minY = y;
+              if (y > maxY) maxY = y;
+            }
+            if (maxX < 0 || minX > cw || maxY < 0 || minY > ch) continue;
+            if (maxX - minX < 0.6 && maxY - minY < 0.6) continue;
+            const path = paths[colour];
+            path.moveTo(ox + fills[at] * baseScale, oy - fills[at + 1] * baseScale);
+            for (let k = 2; k < 8; k += 2) path.lineTo(ox + fills[at + k] * baseScale, oy - fills[at + k + 1] * baseScale);
+            path.closePath();
+          }
+          ctx.save();
+          ctx.globalAlpha = autocadColours ? 1 : 0.5;
+          paths.forEach((path, i) => {
+            ctx.fillStyle = styles.colours[i];
+            ctx.fill(path);
+          });
+          ctx.restore();
+        }
         // Draw CAD vector segments grouped by layer color
         ctx.save();
         ctx.lineWidth = 1.15;
@@ -509,6 +566,7 @@ export function DrawingCanvas({
     hiddenLayers,
     dark,
     autocadColours,
+    fills,
   ]);
 
   // The region polygon, on a canvas of its own above the drawing.

@@ -276,6 +276,12 @@ export async function allDwgLines(path: string): Promise<Float32Array | null> {
   return new Float32Array(await invoke<ArrayBuffer>("dwg_all", { path }));
 }
 
+/** The solid fills of a drawing: nine numbers each, four corners (x, y) then the layer. */
+export async function dwgFills(path: string): Promise<Float32Array | null> {
+  if (!isTauriRuntime() || path.startsWith("DEMO://")) return null;
+  return new Float32Array(await invoke<ArrayBuffer>("dwg_fills", { path }));
+}
+
 /** Every line reaching into a region (drawing coordinates), laid out like `allDwgLines`. */
 export async function regionDwgLines(path: string, polygon: Spot[]): Promise<Float32Array | null> {
   if (!isTauriRuntime() || path.startsWith("DEMO://")) return null;

@@ -326,6 +326,12 @@ fn dwg_all(path: String, state: State<'_, AppState>) -> Result<tauri::ipc::Respo
     })
 }
 
+/// The solid fills of a drawing (columns, shaded areas), packed as `dwg::pack_fills` lays them out.
+#[tauri::command(async)]
+fn dwg_fills(path: String, state: State<'_, AppState>) -> Result<tauri::ipc::Response, String> {
+    with_drawing(&state, &path, |drawing| tauri::ipc::Response::new(dwg::pack_fills(drawing)))
+}
+
 /// Every line of a drawing that reaches into `polygon`, packed like `dwg_all`.
 #[tauri::command(async)]
 fn dwg_region(
@@ -738,6 +744,7 @@ pub fn run() {
             read_dwg_file,
             dwg_view,
             dwg_all,
+            dwg_fills,
             dwg_region,
             dwg_scan_lintels,
             dwg_pick,

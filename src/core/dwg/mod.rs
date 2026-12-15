@@ -147,6 +147,19 @@ pub fn pack<'a>(segments: impl IntoIterator<Item = &'a Segment>) -> Vec<u8> {
         .collect()
 }
 
+/// Every solid fill of the drawing as nine little-endian `f32`: the four corners' x and y, then the
+/// layer. The saved wall colouring is left out; it is drawn on its own.
+pub fn pack_fills(drawing: &Drawing) -> Vec<u8> {
+    let paint = |layer: u16| drawing.paint.iter().any(|p| p.0 == layer);
+    drawing
+        .fills
+        .iter()
+        .filter(|f| !paint(f.layer))
+        .flat_map(|f| f.corners.into_iter().flatten().chain([f32::from(f.layer)]))
+        .flat_map(f32::to_le_bytes)
+        .collect()
+}
+
 /// The area bounded by `edges` as trapeziums, holes left out.
 pub fn fill(edges: &[[[f32; 2]; 2]]) -> Vec<[[f32; 2]; 4]> {
     let edges: Vec<_> = edges.iter().map(|[a, b]| (a.map(f64::from), b.map(f64::from))).collect();
