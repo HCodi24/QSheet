@@ -6,6 +6,7 @@ import type {
   DwgPayload,
   ExportBeamResult,
   ExportDoorsResult,
+  FloorHeightsResult,
   LintelScanResult,
   LintelTableRow,
   MasonryProgress,
@@ -298,25 +299,29 @@ export async function paintDwgWalls(path: string, polygon: Spot[], symbols: Pain
   return invoke<PaintedWalls>("dwg_paint", { path, polygon, symbols });
 }
 
-/** Scans lintel tables and wall matches inside a region; empty in the browser demo. */
+/** Scans lintel & pilaster tables and wall matches inside a region; empty in the browser demo. */
 export async function scanDwgLintels(
   path: string,
   polygon: Spot[],
   wallGroups: Array<Pick<WallCodeGroup, "code" | "symbols">> = []
 ): Promise<LintelScanResult> {
   if (!isTauriRuntime() || path.startsWith("DEMO://")) {
-    return { rows: [], incomplete: [], warnings: [] };
+    return { rows: [], pilasterRows: [], incomplete: [], warnings: [] };
   }
   return invoke<LintelScanResult>("dwg_scan_lintels", { path, polygon, wallGroups });
 }
 
-/** Writes the lintel rows into the "Lanh tô" sheet of `workbook`; returns the written path. */
-export async function exportLintelSheet(workbook: string, rows: LintelTableRow[]): Promise<string> {
+/** Writes the lintel ("Lanh tô") and/or pilaster ("Bổ trụ") rows into `workbook`; returns the written path. */
+export async function exportLintelSheet(
+  workbook: string,
+  rows: LintelTableRow[],
+  pilasterRows: LintelTableRow[] = []
+): Promise<string> {
   if (!isTauriRuntime() || workbook.startsWith("DEMO://")) {
     await new Promise((r) => setTimeout(r, 260));
     return workbook;
   }
-  return invoke<string>("export_lintel_sheet", { workbook, rows });
+  return invoke<string>("export_lintel_sheet", { workbook, rows, pilasterRows });
 }
 
 /** Asks where to save a copy of a PDF or DWG; null if the user cancels. */
@@ -496,6 +501,29 @@ export async function exportBeamExcel(
     ticked,
     output,
   });
+}
+
+export async function readFloorHeightsPdf(
+  path: string,
+  first: number,
+  last: number
+): Promise<FloorHeightsResult> {
+  if (!isTauriRuntime() || path.startsWith("DEMO://")) {
+    await new Promise((r) => setTimeout(r, 260));
+    return {
+      usedOcr: false,
+      floors: [
+        { floor: "H1", elevationM: -3.4, heightM: 4.0 },
+        { floor: "T1", elevationM: 0.6, heightM: 4.0 },
+        { floor: "T2", elevationM: 4.6, heightM: 4.0 },
+        { floor: "T3", elevationM: 8.6, heightM: 3.1 },
+        { floor: "T4", elevationM: 11.7, heightM: 3.1 },
+        { floor: "T5", elevationM: 14.8, heightM: 3.1 },
+        { floor: "T17", elevationM: 52.0, heightM: 3.5 },
+      ],
+    };
+  }
+  return invoke<FloorHeightsResult>("read_floor_heights_pdf", { path, first, last });
 }
 
 export async function readDoorsPdf(

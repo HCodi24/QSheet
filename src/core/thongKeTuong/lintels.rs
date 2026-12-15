@@ -1,30 +1,41 @@
-//! Reads the lintel detail tables ("chi tiết lanh tô") drawn in a DWG.
+//! Reads the lintel ("chi tiết lanh tô") and pilaster ("chi tiết bổ trụ") detail tables drawn in a DWG.
 //!
-//! Every lintel column of a table is anchored by its name label (`LT3-1200E`,
-//! `LM2-tr(200x300)`, ...). The width, height and length of that column are the
-//! labels that sit in a fixed window below and to the right of the name, so the
-//! table is read column by column without any row or column bookkeeping.
+//! Every column of a detail table is anchored by its name label (`LT3-1200E`,
+//! `LM2-tr(200x300)`, `BT2-1(100x200)`, `Ttr(200x200)`, ...). The width, height and length
+//! of that column are the labels that sit in a fixed window below and to the right of the
+//! name, so the table is read column by column without any row or column bookkeeping.
 
 use crate::core::dwg::{Drawing, Label, inside};
 use crate::core::toTuong::{self, TaggedWall, WallCodeGroup};
 use regex::Regex;
 use std::collections::BTreeMap;
 
-/// One lintel group (by floor, wall code `KH`, and cross-section `KT`) and its total length in metres.
+/// One lintel/pilaster group (by floor, wall code `KH`, and cross-section `KT`), its in-wall
+/// quantity (`count`), floor repetition (`floor_count` = `ST`), and its total length in metres.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LintelRow {
     pub floor: String,
     pub kh: String,
     pub kt: String,
     pub length_m: f64,
+    pub count: u64,
+    pub floor_count: u32,
+    pub floor_height_m: Option<f64>,
 }
 
-/// The lintel totals, incomplete detail columns, and floor-plan matching warnings.
+/// The lintel and pilaster totals, incomplete detail columns, and floor-plan matching warnings.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LintelScan {
     pub rows: Vec<LintelRow>,
+    pub pilaster_rows: Vec<LintelRow>,
     pub incomplete: Vec<String>,
     pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ElementKind {
+    Lintel,
+    Pilaster,
 }
 
 // The window constants below are for a table whose name text is 500 high: the
@@ -38,7 +49,9 @@ const WINDOW_LEFT: f32 = -2000.0;
 /// Right edge of the window around an anchor, in drawing units.
 const WINDOW_RIGHT: f32 = 2800.0;
 /// Bottom edge of the window around an anchor, in drawing units.
-const WINDOW_BELOW: f32 = -5000.0;
+/// Pilaster tables (`BT2-1`, `Ttr`) place `L=..., SL=...` around `dy = -5040`, while the next
+/// stacked table row starts below `-7400`, so `-5600` captures both without crossing rows.
+const WINDOW_BELOW: f32 = -5600.0;
 /// The width row is the first row under the name, so it must be close to it.
 const WIDTH_BELOW: f32 = -1600.0;
 /// Smallest number that can be a lintel width or height.
@@ -46,16 +59,35 @@ const MIN_SIZE: u32 = 50;
 /// Rotation tolerance, in radians, for horizontal and vertical text.
 const ROTATION_TOLERANCE: f32 = 0.2;
 
-/// A lintel name: `LT` or `LM` followed by a digit, e.g. `LT3-1200E`.
-fn is_anchor(text: &str) -> bool {
+/// Classifies a detail-table or floor-plan anchor name:
+/// - Lintel: `LT` or `LM` followed by a digit, e.g. `LT3-1200E`, `LM2-tr(200x300)`.
+/// - Pilaster: `BT` followed by a digit, `-`, or `(`, e.g. `BT2-1(100x200)`, `BT17-2(200x200)`;
+///   or `Ttr` standalone / followed by `(`, digit, or `-`, e.g. `Ttr(200x200)`.
+fn classify_anchor(text: &str) -> Option<ElementKind> {
     let upper = text.trim().to_uppercase();
-    let mut chars = upper.chars();
-    match (chars.next(), chars.next(), chars.next()) {
-        (Some('L'), Some('T'), Some(third)) | (Some('L'), Some('M'), Some(third)) => {
-            third.is_ascii_digit()
+    let bytes = upper.as_bytes();
+    if bytes.len() >= 3 && bytes[0] == b'L' && (bytes[1] == b'T' || bytes[1] == b'M') {
+        if bytes[2].is_ascii_digit() {
+            return Some(ElementKind::Lintel);
         }
-        _ => false,
     }
+    if bytes.len() >= 3 && bytes[0] == b'B' && bytes[1] == b'T' {
+        if bytes[2].is_ascii_digit() || bytes[2] == b'-' || bytes[2] == b'(' {
+            return Some(ElementKind::Pilaster);
+        }
+    }
+    if upper.starts_with("TTR") {
+        match bytes.get(3).copied() {
+            None | Some(b'(') | Some(b'-') | Some(b' ') => return Some(ElementKind::Pilaster),
+            Some(c) if c.is_ascii_digit() => return Some(ElementKind::Pilaster),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn is_anchor(text: &str) -> bool {
+    classify_anchor(text).is_some()
 }
 
 /// A label whose whole text is an ASCII integer, e.g. `200`.
@@ -94,9 +126,11 @@ const MAX_SHORT_QUAD_DIST: f32 = 450.0;
 const PLAN_DUPLICATE_DIST: f32 = 400.0;
 
 struct TableEntry {
+    kind: ElementKind,
     name: String,
     norm_name: String,
     floor: String,
+    floor_count: u32,
     width: u32,
     height: u32,
     length_mm: u64,
@@ -105,6 +139,7 @@ struct TableEntry {
 }
 
 struct PlanLabel {
+    kind: ElementKind,
     norm_name: String,
     at: [f32; 2],
     height: f32,
@@ -113,9 +148,10 @@ struct PlanLabel {
 }
 
 impl PlanLabel {
-    fn from_label(label: &Label) -> Self {
+    fn from_label(label: &Label, kind: ElementKind) -> Self {
         let trimmed = label.text.trim();
         Self {
+            kind,
             norm_name: trimmed.to_uppercase(),
             at: label.at,
             height: label.height,
@@ -154,46 +190,249 @@ fn names_match(plan_norm: &str, table_norm: &str) -> bool {
         .is_some_and(|rest| rest.starts_with(' ') || rest.starts_with('('))
 }
 
-fn extract_floor_from_title(text: &str, floor_num_re: &Regex, basement_re: &Regex) -> Option<String> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FloorSpec {
+    label: String,
+    count: u32,
+    prefix: &'static str,
+    nums: Vec<u32>,
+    is_plan_title: bool,
+}
+
+fn format_floor_nums(prefix: &str, nums: &[u32]) -> String {
+    match nums {
+        [] => String::new(),
+        [only] => format!("{prefix}{only}"),
+        [first, .., last] => {
+            let contiguous = nums.windows(2).all(|w| w[1] == w[0] + 1);
+            if contiguous {
+                format!("{prefix}{first}-{last}")
+            } else {
+                let joined = nums
+                    .iter()
+                    .map(|n| n.to_string())
+                    .collect::<Vec<_>>()
+                    .join(",");
+                format!("{prefix}{joined}")
+            }
+        }
+    }
+}
+
+/// Parses a single floor number, comma/ampersand list (`3,4`, `3, 4, 5`, `3&4`, `3 VÀ 4`), or
+/// range (`3-16`, `3÷16`, `3 ĐẾN 16`) right after `TẦNG` or `HẦM`, stopping before unrelated
+/// suffixes like `- TƯỜNG 200` or `TL: 1/100`.
+fn parse_floor_list_after_keyword(
+    after_kw: &str,
+    prefix: &'static str,
+    is_plan_title: bool,
+) -> Option<FloorSpec> {
+    let mut rest = after_kw.trim_start();
+    if rest.is_empty() {
+        return None;
+    }
+
+    let first_digits_end = rest
+        .bytes()
+        .take_while(|b| b.is_ascii_digit())
+        .count();
+    if first_digits_end == 0 || first_digits_end > 2 {
+        return None;
+    }
+    let first_num: u32 = rest[..first_digits_end].parse().ok()?;
+    if first_num == 0 || first_num >= 100 {
+        return None;
+    }
+    rest = &rest[first_digits_end..];
+
+    // Single alphanumeric floor like "2A" (not followed by another letter, e.g. not "2AB").
+    if let Some(ch) = rest.chars().next() {
+        if ch.is_ascii_alphabetic()
+            && !rest[ch.len_utf8()..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphanumeric())
+        {
+            return Some(FloorSpec {
+                label: format!("{prefix}{first_num}{ch}"),
+                count: 1,
+                prefix,
+                nums: vec![first_num],
+                is_plan_title,
+            });
+        }
+    }
+
+    let mut nums = vec![first_num];
+    loop {
+        let trimmed = rest.trim_start();
+        let (is_range, after_sep) = if let Some(s) = trimmed.strip_prefix(',') {
+            (false, s)
+        } else if let Some(s) = trimmed.strip_prefix('&') {
+            (false, s)
+        } else if let Some(s) = trimmed.strip_prefix('+') {
+            (false, s)
+        } else if let Some(s) = trimmed.strip_prefix("VÀ") {
+            (false, s)
+        } else if let Some(s) = trimmed.strip_prefix("VA ") {
+            (false, s)
+        } else if let Some(s) = trimmed.strip_prefix('-') {
+            (true, s)
+        } else if let Some(s) = trimmed.strip_prefix('–') {
+            (true, s)
+        } else if let Some(s) = trimmed.strip_prefix('—') {
+            (true, s)
+        } else if let Some(s) = trimmed.strip_prefix('÷') {
+            (true, s)
+        } else if let Some(s) = trimmed.strip_prefix('~') {
+            (true, s)
+        } else if let Some(s) = trimmed.strip_prefix("ĐẾN") {
+            (true, s)
+        } else if let Some(s) = trimmed.strip_prefix("DEN ") {
+            (true, s)
+        } else {
+            break;
+        };
+
+        let mut cand = after_sep.trim_start();
+        for kw in ["TẦNG", "TANG", "HẦM", "HAM"] {
+            if let Some(stripped) = cand.strip_prefix(kw) {
+                if stripped.starts_with(|c: char| c.is_whitespace() || c.is_ascii_digit()) {
+                    cand = stripped.trim_start();
+                    break;
+                }
+            }
+        }
+        let d_end = cand.bytes().take_while(|b| b.is_ascii_digit()).count();
+        if d_end == 0 || d_end > 2 {
+            break;
+        }
+        // Reject tokens like "200" or "1/100" (dimension or scale).
+        let after_digits = &cand[d_end..];
+        if after_digits.starts_with('/') {
+            break;
+        }
+        let Ok(next_num) = cand[..d_end].parse::<u32>() else {
+            break;
+        };
+        if next_num == 0 || next_num >= 100 {
+            break;
+        }
+        if is_range {
+            let prev = *nums.last().unwrap_or(&first_num);
+            if next_num >= prev && next_num - prev <= 60 {
+                for n in (prev + 1)..=next_num {
+                    nums.push(n);
+                }
+            } else {
+                break;
+            }
+        } else {
+            nums.push(next_num);
+        }
+        rest = after_digits;
+    }
+
+    nums.sort_unstable();
+    nums.dedup();
+    let count = nums.len().max(1) as u32;
+    let label = format_floor_nums(prefix, &nums);
+    Some(FloorSpec {
+        label,
+        count,
+        prefix,
+        nums,
+        is_plan_title,
+    })
+}
+
+fn extract_floor_from_title(text: &str) -> Option<FloorSpec> {
     let upper = text.trim().to_uppercase();
     // Ignore address lines in title blocks such as "ĐỊA CHỈ: TẦNG 5, ...".
     if upper.contains("ĐỊA CHỈ") || upper.contains("DIA CHI") {
         return None;
     }
-    let is_plan_or_table = upper.contains("LANH TÔ")
+    let is_plan_title = upper.contains("MẶT BẰNG") || upper.contains("MAT BANG");
+    let is_plan_or_table = is_plan_title
+        || upper.contains("LANH TÔ")
         || upper.contains("LANH TO")
-        || upper.contains("MẶT BẰNG")
-        || upper.contains("MAT BANG");
+        || upper.contains("BỔ TRỤ")
+        || upper.contains("BO TRU");
     if !is_plan_or_table {
         return None;
     }
-    if let Some(caps) = floor_num_re.captures(&upper) {
-        return Some(format!("T{}", &caps[1]));
+
+    // Check basement first ("TẦNG HẦM 1,2", "HẦM 1-2", "HẦM").
+    for kw in ["TẦNG HẦM", "TANG HAM", "HẦM", "HAM"] {
+        if let Some(pos) = upper.find(kw) {
+            let after = &upper[pos + kw.len()..];
+            if let Some(spec) = parse_floor_list_after_keyword(after, "H", is_plan_title) {
+                return Some(spec);
+            }
+            return Some(FloorSpec {
+                label: "H1".into(),
+                count: 1,
+                prefix: "H",
+                nums: vec![1],
+                is_plan_title,
+            });
+        }
     }
-    if let Some(caps) = basement_re.captures(&upper) {
-        return Some(format!("H{}", &caps[1]));
+
+    for kw in ["TẦNG", "TANG"] {
+        if let Some(pos) = upper.find(kw) {
+            let after = &upper[pos + kw.len()..];
+            if let Some(spec) = parse_floor_list_after_keyword(after, "T", is_plan_title) {
+                return Some(spec);
+            }
+        }
     }
-    for kw in ["TRỆT", "LỬNG", "MÁI", "TUM"] {
+
+    for kw in ["SÂN THƯỢNG", "TRỆT", "LỬNG", "MÁI", "TUM"] {
         if upper.contains(kw) {
-            return Some(kw.to_string());
+            return Some(FloorSpec {
+                label: kw.to_string(),
+                count: 1,
+                prefix: "",
+                nums: Vec::new(),
+                is_plan_title,
+            });
         }
     }
     None
 }
 
-fn extract_floor_from_anchor(name: &str, anchor_floor_re: &Regex) -> Option<String> {
+fn extract_floor_from_anchor(name: &str, anchor_floor_re: &Regex) -> Option<FloorSpec> {
     let upper = name.trim().to_uppercase();
-    anchor_floor_re
-        .captures(&upper)
-        .map(|caps| format!("T{}", &caps[1]))
+    anchor_floor_re.captures(&upper).and_then(|caps| {
+        let digits = &caps[1];
+        let num = digits.parse::<u32>().ok()?;
+        // Avoid mistaking dimension codes like BT100 / BT200 for floor numbers.
+        (num > 0 && num < 100).then(|| FloorSpec {
+            label: format!("T{digits}"),
+            count: 1,
+            prefix: "T",
+            nums: vec![num],
+            is_plan_title: false,
+        })
+    })
+}
+
+fn plan_subsumes(plan: &FloorSpec, sub: &FloorSpec) -> bool {
+    plan.is_plan_title
+        && plan.count > sub.count
+        && !plan.prefix.is_empty()
+        && plan.prefix == sub.prefix
+        && !sub.nums.is_empty()
+        && sub.nums.iter().all(|n| plan.nums.contains(n))
 }
 
 fn detect_floor_for_anchor(
     anchor: &Label,
-    titles: &[([f32; 2], String)],
+    titles: &[([f32; 2], FloorSpec)],
     anchor_floor_re: &Regex,
-) -> String {
-    if let Some(floor) = titles
+) -> (String, u32) {
+    let base = titles
         .iter()
         .filter(|(pos, _)| pos[1] >= anchor.at[1] - 2000.0)
         .min_by(|(a, _), (b, _)| {
@@ -201,14 +440,29 @@ fn detect_floor_for_anchor(
             let db = (b[0] - anchor.at[0]).hypot((b[1] - anchor.at[1]) * 1.5);
             da.total_cmp(&db)
         })
-        .map(|(_, f)| f.clone())
+        .map(|(_, spec)| spec.clone())
+        .or_else(|| extract_floor_from_anchor(&anchor.text, anchor_floor_re))
+        .or_else(|| titles.first().map(|(_, spec)| spec.clone()));
+
+    let Some(chosen) = base else {
+        return (String::new(), 1);
+    };
+
+    // If a sub-table title says "CHI TIẾT BỔ TRỤ TẦNG 3" (ST=1) while the enclosing floor-plan
+    // title says "MẶT BẰNG LANH TÔ, BỔ TRỤ ... TẦNG 3,4" (ST=2), use the plan's full floor range.
+    if let Some((_, plan)) = titles
+        .iter()
+        .filter(|(_, t)| plan_subsumes(t, &chosen))
+        .min_by(|(a, _), (b, _)| {
+            let da = (a[0] - anchor.at[0]).hypot(a[1] - anchor.at[1]);
+            let db = (b[0] - anchor.at[0]).hypot(b[1] - anchor.at[1]);
+            da.total_cmp(&db)
+        })
     {
-        return floor;
+        return (plan.label.clone(), plan.count);
     }
-    if let Some(floor) = extract_floor_from_anchor(&anchor.text, anchor_floor_re) {
-        return floor;
-    }
-    titles.first().map(|(_, f)| f.clone()).unwrap_or_default()
+
+    (chosen.label, chosen.count)
 }
 
 fn closest_point_on_segment(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> ([f32; 2], f32) {
@@ -279,10 +533,15 @@ fn quad_match_dist(p: [f32; 2], quad: &[[f32; 2]; 4]) -> Option<(f32, [f32; 2])>
     Some((best_dist, best_pt))
 }
 
+/// Maximum side length (mm) of a tiny pilaster hatch (`100x200`, `200x200`) that sits
+/// embedded inside a masonry wall and should not block a pilaster label from snapping to its wall.
+const MAX_EMBEDDED_PILASTER_SIDE: f32 = 260.0;
+
 fn blocked_by_column(
     p: [f32; 2],
     q: [f32; 2],
     columns: &[(Vec<[[f32; 2]; 2]>, [f32; 4])],
+    ignore_small_pilaster_hatch: bool,
 ) -> bool {
     if columns.is_empty() || (p[0] - q[0]).hypot(p[1] - q[1]) < 10.0 {
         return false;
@@ -293,6 +552,12 @@ fn blocked_by_column(
     let max_y = p[1].max(q[1]);
     for (edges, [l, b, r, t]) in columns {
         if *r < min_x || *l > max_x || *t < min_y || *b > max_y {
+            continue;
+        }
+        if ignore_small_pilaster_hatch
+            && (*r - *l) <= MAX_EMBEDDED_PILASTER_SIDE
+            && (*t - *b) <= MAX_EMBEDDED_PILASTER_SIDE
+        {
             continue;
         }
         for frac in [0.2_f32, 0.4, 0.6, 0.8] {
@@ -312,6 +577,7 @@ fn match_wall_kh(
     columns: &[(Vec<[[f32; 2]; 2]>, [f32; 4])],
 ) -> Option<String> {
     let probes = label.probes();
+    let ignore_small_pilaster = label.kind == ElementKind::Pilaster;
     let find_best = |require_width: Option<u32>| -> Option<String> {
         let mut best: Option<(f32, String)> = None;
         for wall in walls {
@@ -325,11 +591,15 @@ fn match_wall_kh(
                     let Some((dist, closest)) = quad_match_dist(probe, quad) else {
                         continue;
                     };
-                    if blocked_by_column(probe, closest, columns) {
+                    if blocked_by_column(probe, closest, columns, ignore_small_pilaster) {
                         continue;
                     }
-                    // Lintels span openings, so give openings a mild priority over adjacent solid strips.
-                    let score = if wall.opening { dist * 0.75 } else { dist };
+                    // Lintels span openings (mild priority for openings); pilasters sit in solid
+                    // masonry walls (mild priority for solid strips).
+                    let score = match label.kind {
+                        ElementKind::Lintel => if wall.opening { dist * 0.75 } else { dist },
+                        ElementKind::Pilaster => if !wall.opening { dist * 0.85 } else { dist },
+                    };
                     if best.as_ref().is_none_or(|(b, _)| score < *b) {
                         best = Some((score, format!("{}{}", wall.code, wall.width)));
                     }
@@ -383,11 +653,37 @@ fn floor_sort_key(floor: &str) -> (u8, u32, String) {
         return (2, 0, String::new());
     }
     if let Some(rest) = floor.strip_prefix('T') {
-        if let Ok(n) = rest.parse::<u32>() {
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if let Ok(n) = digits.parse::<u32>() {
             return (0, n, floor.to_string());
         }
     }
     (1, 0, floor.to_string())
+}
+
+fn totals_to_rows(
+    totals: BTreeMap<(String, String, u32, u32), (u64, u64, u32)>,
+    prefix: &str,
+) -> Vec<LintelRow> {
+    let mut items: Vec<((String, String, u32, u32), (u64, u64, u32))> = totals.into_iter().collect();
+    items.sort_by(|((f1, kh1, w1, h1), _), ((f2, kh2, w2, h2), _)| {
+        floor_sort_key(f1)
+            .cmp(&floor_sort_key(f2))
+            .then_with(|| (kh1.is_empty(), kh1).cmp(&(kh2.is_empty(), kh2)))
+            .then_with(|| (w1, h1).cmp(&(w2, h2)))
+    });
+    items
+        .into_iter()
+        .map(|((floor, kh, width, height), (millimetres, count, floor_count))| LintelRow {
+            floor,
+            kh,
+            kt: format!("{prefix}{width}x{height}"),
+            length_m: millimetres as f64 / 1000.0,
+            count,
+            floor_count: floor_count.max(1),
+            floor_height_m: None,
+        })
+        .collect()
 }
 
 fn scan_core(
@@ -399,6 +695,7 @@ fn scan_core(
 ) -> LintelScan {
     let mut result = LintelScan {
         rows: Vec::new(),
+        pilaster_rows: Vec::new(),
         incomplete: Vec::new(),
         warnings: Vec::new(),
     };
@@ -429,35 +726,32 @@ fn scan_core(
         })
         .collect();
 
-    let mut anchors: Vec<&Label> = inside_labels
+    let mut anchors: Vec<(&Label, ElementKind)> = inside_labels
         .iter()
         .copied()
-        .filter(|label| is_anchor(&label.text))
+        .filter_map(|label| classify_anchor(&label.text).map(|kind| (label, kind)))
         .collect();
     if anchors.is_empty() {
         return result;
     }
-    anchors.sort_by(|a, b| b.at[1].total_cmp(&a.at[1]).then_with(|| a.at[0].total_cmp(&b.at[0])));
+    anchors.sort_by(|(a, _), (b, _)| {
+        b.at[1].total_cmp(&a.at[1]).then_with(|| a.at[0].total_cmp(&b.at[0]))
+    });
 
     let l_re = Regex::new(r"(?i)\bL\s*=\s*(\d+)").expect("valid pattern");
     let sl_re = Regex::new(r"(?i)\bSL\s*=\s*(\d+)").expect("valid pattern");
-    let floor_num_re = Regex::new(r"(?i)(?:TẦNG|TANG)\s*(\d+[A-Z]?)").expect("valid pattern");
-    let basement_re = Regex::new(r"(?i)(?:HẦM|HAM)\s*(\d+)").expect("valid pattern");
-    let anchor_floor_re = Regex::new(r"^L[TM](\d+)").expect("valid pattern");
+    let anchor_floor_re = Regex::new(r"^(?:L[TM]|BT)(\d+)").expect("valid pattern");
 
-    let titles: Vec<([f32; 2], String)> = inside_labels
+    let titles: Vec<([f32; 2], FloorSpec)> = inside_labels
         .iter()
-        .filter_map(|label| {
-            extract_floor_from_title(&label.text, &floor_num_re, &basement_re)
-                .map(|floor| (label.at, floor))
-        })
+        .filter_map(|label| extract_floor_from_title(&label.text).map(|spec| (label.at, spec)))
         .collect();
 
     let mut table_entries: Vec<TableEntry> = Vec::new();
     let mut plan_labels: Vec<PlanLabel> = Vec::new();
-    let mut maybe_incomplete: Vec<(&Label, String)> = Vec::new();
+    let mut maybe_incomplete: Vec<(&Label, ElementKind, String)> = Vec::new();
 
-    for anchor in &anchors {
+    for &(anchor, kind) in &anchors {
         let [ax, ay] = anchor.at;
         // Floor-plan names are smaller than table names; they keep the unscaled window.
         let scale = (anchor.height / NAME_HEIGHT).max(1.0);
@@ -478,7 +772,7 @@ fn scan_core(
         }
         // A name with nothing under it sits on the floor plan, not in a detail table.
         if window.is_empty() {
-            plan_labels.push(PlanLabel::from_label(anchor));
+            plan_labels.push(PlanLabel::from_label(anchor, kind));
             continue;
         }
 
@@ -514,11 +808,14 @@ fn scan_core(
         let name = anchor.text.trim().to_string();
         match (width, height, length) {
             (Some(width), Some(height), Some(length_mm)) => {
-                let floor = detect_floor_for_anchor(anchor, &titles, &anchor_floor_re);
+                let (floor, floor_count) =
+                    detect_floor_for_anchor(anchor, &titles, &anchor_floor_re);
                 table_entries.push(TableEntry {
+                    kind,
                     norm_name: name.to_uppercase(),
                     name,
                     floor,
+                    floor_count,
                     width,
                     height,
                     length_mm,
@@ -534,9 +831,9 @@ fn scan_core(
                     || has_sl
                     || (width.is_some_and(|w| w <= 600) && height.is_some_and(|h| h <= 600));
                 if looks_like_table_column {
-                    maybe_incomplete.push((anchor, name));
+                    maybe_incomplete.push((anchor, kind, name));
                 } else {
-                    plan_labels.push(PlanLabel::from_label(anchor));
+                    plan_labels.push(PlanLabel::from_label(anchor, kind));
                 }
             }
         }
@@ -544,10 +841,13 @@ fn scan_core(
 
     // Any candidate whose name was already cleanly parsed in a detail table is a floor-plan
     // callout that happened to sit near small numbers, not a broken table column.
-    for (anchor, name) in maybe_incomplete {
+    for (anchor, kind, name) in maybe_incomplete {
         let norm = name.to_uppercase();
-        if table_entries.iter().any(|e| names_match(&norm, &e.norm_name)) {
-            plan_labels.push(PlanLabel::from_label(anchor));
+        if table_entries
+            .iter()
+            .any(|e| e.kind == kind && names_match(&norm, &e.norm_name))
+        {
+            plan_labels.push(PlanLabel::from_label(anchor, kind));
         } else if !result.incomplete.iter().any(|existing| existing == &name) {
             result.incomplete.push(name);
         }
@@ -564,21 +864,30 @@ fn scan_core(
         })
         .collect();
 
-    // Aggregate totals keyed by (floor, kh, width, height) in millimetres.
-    let mut totals: BTreeMap<(String, String, u32, u32), u64> = BTreeMap::new();
+    // Aggregate `(millimetres, in_wall_count, floor_count)` keyed by `(floor, kh, width, height)`, separated by kind.
+    let mut lintel_totals: BTreeMap<(String, String, u32, u32), (u64, u64, u32)> = BTreeMap::new();
+    let mut pilaster_totals: BTreeMap<(String, String, u32, u32), (u64, u64, u32)> =
+        BTreeMap::new();
 
     for entry in &table_entries {
+        let totals = match entry.kind {
+            ElementKind::Lintel => &mut lintel_totals,
+            ElementKind::Pilaster => &mut pilaster_totals,
+        };
         if !has_wall_filter {
-            *totals
+            let acc = totals
                 .entry((entry.floor.clone(), String::new(), entry.width, entry.height))
-                .or_insert(0) += entry.length_mm.saturating_mul(entry.count);
+                .or_insert((0, 0, entry.floor_count));
+            acc.0 += entry.length_mm.saturating_mul(entry.count);
+            acc.1 += entry.count;
+            acc.2 = acc.2.max(entry.floor_count);
             continue;
         }
 
-        // Deduplicate floor-plan occurrences of this lintel name that sit right on top of each other.
+        // Deduplicate floor-plan occurrences of this code that sit right on top of each other.
         let mut spots: Vec<&PlanLabel> = Vec::new();
         for plan in &plan_labels {
-            if !names_match(&plan.norm_name, &entry.norm_name) {
+            if plan.kind != entry.kind || !names_match(&plan.norm_name, &entry.norm_name) {
                 continue;
             }
             if spots
@@ -599,10 +908,11 @@ fn scan_core(
         }
         let matched_total: u64 = kh_counts.values().sum();
 
-        // When wall symbols are selected, ONLY lintels sitting inside a scanned masonry wall are
-        // counted into `KL 1T`; decorative/facade lintels with no masonry wall are excluded.
+        // When wall symbols are selected, ONLY elements sitting inside a scanned masonry wall are
+        // counted into `KL 1T` and `SL`; decorative/wall-less elements (like facade lintels or Ttr
+        // posts outside walls) are excluded.
         if !entry.has_sl {
-            // Continuous / total-length lintel (e.g. "TỔNG CHIỀU DÀI L=63000").
+            // Continuous / total-length item (e.g. "TỔNG CHIỀU DÀI L=63000").
             if matched_total == 0 {
                 result.warnings.push(format!(
                     "{}: không nằm trong tường → bỏ qua (không tính KL)",
@@ -616,9 +926,13 @@ fn scan_core(
                     entry.length_mm
                 };
                 for (kh, mm) in apportion_counts(&kh_counts, counted_mm) {
-                    *totals
+                    let count_for_kh = kh_counts.get(&kh).copied().unwrap_or(0);
+                    let acc = totals
                         .entry((entry.floor.clone(), kh, entry.width, entry.height))
-                        .or_insert(0) += mm;
+                        .or_insert((0, 0, entry.floor_count));
+                    acc.0 += mm;
+                    acc.1 += count_for_kh;
+                    acc.2 = acc.2.max(entry.floor_count);
                 }
                 if total_spots > matched_total {
                     result.warnings.push(format!(
@@ -637,9 +951,12 @@ fn scan_core(
             ));
         } else if matched_total <= entry.count {
             for (kh, c) in kh_counts {
-                *totals
+                let acc = totals
                     .entry((entry.floor.clone(), kh, entry.width, entry.height))
-                    .or_insert(0) += entry.length_mm.saturating_mul(c);
+                    .or_insert((0, 0, entry.floor_count));
+                acc.0 += entry.length_mm.saturating_mul(c);
+                acc.1 += c;
+                acc.2 = acc.2.max(entry.floor_count);
             }
             if matched_total < entry.count {
                 let skipped = entry.count - matched_total;
@@ -650,9 +967,12 @@ fn scan_core(
             }
         } else {
             for (kh, c) in apportion_counts(&kh_counts, entry.count) {
-                *totals
+                let acc = totals
                     .entry((entry.floor.clone(), kh, entry.width, entry.height))
-                    .or_insert(0) += entry.length_mm.saturating_mul(c);
+                    .or_insert((0, 0, entry.floor_count));
+                acc.0 += entry.length_mm.saturating_mul(c);
+                acc.1 += c;
+                acc.2 = acc.2.max(entry.floor_count);
             }
             result.warnings.push(format!(
                 "{}: bảng SL={}, mặt bằng thấy {} vị trí trong tường (đã phân bổ theo tỷ lệ)",
@@ -661,23 +981,8 @@ fn scan_core(
         }
     }
 
-    let mut items: Vec<((String, String, u32, u32), u64)> = totals.into_iter().collect();
-    items.sort_by(|((f1, kh1, w1, h1), _), ((f2, kh2, w2, h2), _)| {
-        floor_sort_key(f1)
-            .cmp(&floor_sort_key(f2))
-            .then_with(|| (kh1.is_empty(), kh1).cmp(&(kh2.is_empty(), kh2)))
-            .then_with(|| (w1, h1).cmp(&(w2, h2)))
-    });
-
-    result.rows = items
-        .into_iter()
-        .map(|((floor, kh, width, height), millimetres)| LintelRow {
-            floor,
-            kh,
-            kt: format!("LT{width}x{height}"),
-            length_m: millimetres as f64 / 1000.0,
-        })
-        .collect();
+    result.rows = totals_to_rows(lintel_totals, "LT");
+    result.pilaster_rows = totals_to_rows(pilaster_totals, "BT");
     result
 }
 
@@ -730,6 +1035,9 @@ mod tests {
                 kh: String::new(),
                 kt: "LT200x100".into(),
                 length_m: 2.4,
+                count: 2,
+                floor_count: 1,
+                floor_height_m: None,
             }]
         );
         assert!(scan.incomplete.is_empty());
@@ -759,11 +1067,14 @@ mod tests {
         Label { at: [x, y], height: 250.0, rotation, text: text.to_string(), layer: 0 }
     }
 
-    fn millimetres(scan: &LintelScan) -> Vec<(String, u64)> {
-        scan.rows
-            .iter()
+    fn millimetres_of(rows: &[LintelRow]) -> Vec<(String, u64)> {
+        rows.iter()
             .map(|row| (row.kt.clone(), (row.length_m * 1000.0).round() as u64))
             .collect()
+    }
+
+    fn millimetres(scan: &LintelScan) -> Vec<(String, u64)> {
+        millimetres_of(&scan.rows)
     }
 
     fn expected(rows: &[(&str, u64)]) -> Vec<(String, u64)> {
@@ -785,6 +1096,11 @@ mod tests {
                 ("LT200x300", 79000),
             ])
         );
+        // BT2-1(100x200): 4000*14 = 56000; BT2-2(200x200): 4000*27 = 108000 + Ttr(200x200): 1150*12 = 13800
+        assert_eq!(
+            millimetres_of(&scan.pilaster_rows),
+            expected(&[("BT100x200", 56000), ("BT200x200", 121800)])
+        );
     }
 
     #[test]
@@ -795,6 +1111,7 @@ mod tests {
             millimetres(&scan),
             expected(&[("LT100x200", 59900), ("LT100x250", 26950), ("LT200x100", 18350)])
         );
+        assert!(scan.pilaster_rows.is_empty());
     }
 
     #[test]
@@ -810,6 +1127,11 @@ mod tests {
                 ("LT200x200", 5850),
                 ("LT200x250", 35500),
             ])
+        );
+        // BT17-1(100x200): 3500*31 = 108500; BT17-2(200x200): 3500*41 = 143500
+        assert_eq!(
+            millimetres_of(&scan.pilaster_rows),
+            expected(&[("BT100x200", 108500), ("BT200x200", 143500)])
         );
     }
 
@@ -907,10 +1229,20 @@ mod tests {
     fn real_floor_tables_detect_floor_ignoring_title_block_address() {
         let t2 = scan_tables(&load(include_str!("testdata/lintels_t2.tsv")), &ALL);
         assert!(t2.rows.iter().all(|r| r.floor == "T2"), "rows: {:?}", t2.rows);
+        assert!(
+            t2.pilaster_rows.iter().all(|r| r.floor == "T2"),
+            "pilasters: {:?}",
+            t2.pilaster_rows
+        );
         let t3 = scan_tables(&load(include_str!("testdata/lintels_t3.tsv")), &ALL);
         assert!(t3.rows.iter().all(|r| r.floor == "T3"), "rows: {:?}", t3.rows);
         let t17 = scan_tables(&load(include_str!("testdata/lintels_t17.tsv")), &ALL);
         assert!(t17.rows.iter().all(|r| r.floor == "T17"), "rows: {:?}", t17.rows);
+        assert!(
+            t17.pilaster_rows.iter().all(|r| r.floor == "T17"),
+            "pilasters: {:?}",
+            t17.pilaster_rows
+        );
     }
 
     #[test]
@@ -990,10 +1322,10 @@ mod tests {
         assert_eq!(
             scan.rows,
             vec![
-                LintelRow { floor: "T2".into(), kh: "TNN200".into(), kt: "LT200x180".into(), length_m: 2.4 },
-                LintelRow { floor: "T2".into(), kh: "TNT100".into(), kt: "LT100x200".into(), length_m: 1.1 },
-                LintelRow { floor: "T2".into(), kh: "TNT200".into(), kt: "LT200x180".into(), length_m: 1.2 },
-                LintelRow { floor: "T2".into(), kh: "TVS100".into(), kt: "LT100x200".into(), length_m: 1.1 },
+                LintelRow { floor: "T2".into(), kh: "TNN200".into(), kt: "LT200x180".into(), length_m: 2.4, count: 2, floor_count: 1, floor_height_m: None },
+                LintelRow { floor: "T2".into(), kh: "TNT100".into(), kt: "LT100x200".into(), length_m: 1.1, count: 1, floor_count: 1, floor_height_m: None },
+                LintelRow { floor: "T2".into(), kh: "TNT200".into(), kt: "LT200x180".into(), length_m: 1.2, count: 1, floor_count: 1, floor_height_m: None },
+                LintelRow { floor: "T2".into(), kh: "TVS100".into(), kt: "LT100x200".into(), length_m: 1.1, count: 1, floor_count: 1, floor_height_m: None },
             ]
         );
     }
@@ -1072,8 +1404,161 @@ mod tests {
                 kh: "TNN200".into(),
                 kt: "LT200x180".into(),
                 length_m: 2.4,
+                count: 2,
+                floor_count: 1,
+                floor_height_m: None,
             }]
         );
         assert_eq!(scan.warnings.len(), 2, "warnings: {:?}", scan.warnings);
+    }
+
+    #[test]
+    fn scan_with_walls_matches_pilasters_and_excludes_wallless_ttr() {
+        use crate::core::dwg::HatchArea;
+        use crate::core::toTuong::Symbol;
+
+        let rect = |x: f32, y: f32, w: f32, h: f32| -> Vec<[[f32; 2]; 2]> {
+            let p = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+            (0..4).map(|i| [p[i], p[(i + 1) % 4]]).collect()
+        };
+
+        // Closed 6000x4000 building perimeter (200mm) + interior 200mm & 100mm partitions.
+        // An embedded 200x200 concrete pilaster sits inside the south outer 200 wall at x=1400..1600.
+        let shared_loops = vec![
+            rect(0.0, 20_000.0, 1400.0, 200.0),      // south outer 200 (left of BT2-2)
+            rect(1600.0, 20_000.0, 4400.0, 200.0),   // south outer 200 (right of BT2-2)
+            rect(0.0, 23_800.0, 6000.0, 200.0),      // north outer 200
+            rect(0.0, 20_200.0, 200.0, 3600.0),      // west outer 200
+            rect(5800.0, 20_200.0, 200.0, 3600.0),   // east outer 200
+            rect(2900.0, 20_200.0, 200.0, 3600.0),   // interior partition 200
+            rect(200.0, 21_950.0, 2700.0, 100.0),    // interior partition 100
+        ];
+        // Concrete hatches: tiny embedded 200x200 pilaster + standalone 200x200 Ttr on open balcony.
+        let concrete_loops = vec![
+            rect(1400.0, 20_000.0, 200.0, 200.0),    // embedded BT2-2 inside south outer wall
+            rect(9500.0, 20_000.0, 200.0, 200.0),    // standalone Ttr outside all walls
+        ];
+
+        let labels = vec![
+            lbl(0.0, 7000.0, 0.0, "CHI TIẾT BỔ TRỤ TẦNG 2"),
+            lbl(0.0, 5000.0, 0.0, "BT2-1(100x200)"),
+            lbl(500.0, 4000.0, 0.0, "100"),
+            lbl(-200.0, 3000.0, FRAC_PI_2, "200"),
+            lbl(0.0, 0.0, 0.0, "L=4000, SL=01"),
+            lbl(6000.0, 5000.0, 0.0, "BT2-2(200x200)"),
+            lbl(6500.0, 4000.0, 0.0, "200"),
+            lbl(5800.0, 3000.0, FRAC_PI_2, "200"),
+            lbl(6000.0, 0.0, 0.0, "L=4000, SL=03"),
+            lbl(12000.0, 5000.0, 0.0, "Ttr(200x200)"),
+            lbl(12500.0, 4000.0, 0.0, "200"),
+            lbl(11800.0, 3000.0, FRAC_PI_2, "200"),
+            lbl(12000.0, 0.0, 0.0, "L=1150, SL=03"),
+            // Floor-plan pilaster callouts (using short base names without dimensions):
+            lbl(1500.0, 22_050.0, 0.0, "BT2-1"),     // on interior 100 -> TNT100
+            lbl(1500.0, 20_100.0, 0.0, "BT2-2"),     // on embedded 200x200 in south outer 200 -> TNN200
+            lbl(3000.0, 22_500.0, 0.0, "BT2-2"),     // on interior 200 -> TNT200
+            lbl(9600.0, 22_500.0, 0.0, "BT2-2"),     // 3rd BT2-2 outside all walls -> excluded from SL & KL!
+            lbl(9600.0, 20_300.0, 0.0, "Ttr"),       // standalone outside walls -> excluded!
+        ];
+
+        let drawing = Drawing {
+            paint: Vec::new(),
+            hatches: vec![
+                HatchArea { layer: 0, pattern: "ANSI31".into(), loops: shared_loops },
+                HatchArea { layer: 1, pattern: "SOLID".into(), loops: concrete_loops },
+            ],
+            segments: Vec::new(),
+            labels,
+            fills: Vec::new(),
+            layers: vec!["TUONG".into(), "BT".into()],
+            bounds: [0.0; 4],
+            skipped: 0,
+            truncated: false,
+            missing: Vec::new(),
+            xrefs: Vec::new(),
+            layer_colours: Vec::new(),
+        };
+
+        let shared_sym = Symbol { layer: "TUONG".into(), pattern: "ANSI31".into() };
+        let groups = vec![
+            WallCodeGroup { code: "TNN".into(), symbols: vec![shared_sym.clone()] },
+            WallCodeGroup { code: "TNT".into(), symbols: vec![shared_sym] },
+        ];
+
+        let scan = scan_with_walls(&drawing, &ALL, &groups);
+        assert!(scan.incomplete.is_empty(), "incomplete: {:?}", scan.incomplete);
+        assert!(scan.rows.is_empty());
+        // BT2-2 had SL=3 in detail table, but only 2 sit in masonry walls (1 TNN200 + 1 TNT200);
+        // the 3rd BT2-2 and standalone Ttr outside walls are excluded from both SL and KL.
+        assert_eq!(
+            scan.pilaster_rows,
+            vec![
+                LintelRow { floor: "T2".into(), kh: "TNN200".into(), kt: "BT200x200".into(), length_m: 4.0, count: 1, floor_count: 1, floor_height_m: None },
+                LintelRow { floor: "T2".into(), kh: "TNT100".into(), kt: "BT100x200".into(), length_m: 4.0, count: 1, floor_count: 1, floor_height_m: None },
+                LintelRow { floor: "T2".into(), kh: "TNT200".into(), kt: "BT200x200".into(), length_m: 4.0, count: 1, floor_count: 1, floor_height_m: None },
+            ]
+        );
+        assert_eq!(scan.warnings.len(), 2, "warnings: {:?}", scan.warnings);
+        assert!(scan.warnings.iter().any(|w| w.contains("BT2-2")), "warnings: {:?}", scan.warnings);
+        assert!(scan.warnings.iter().any(|w| w.contains("Ttr")), "warnings: {:?}", scan.warnings);
+    }
+
+    #[test]
+    fn parses_multi_floor_titles_and_promotes_sub_table_to_plan_floor_range() {
+        let parse = |s: &str| {
+            extract_floor_from_title(s).map(|spec| (spec.label, spec.count))
+        };
+        assert_eq!(
+            parse("MẶT BẰNG LANH TÔ, BỔ TRỤ, LAM MẶT TIỀN TẦNG 3,4 TL: 1/100"),
+            Some(("T3-4".into(), 2))
+        );
+        assert_eq!(
+            parse("MẶT BẰNG LANH TÔ TẦNG 5-16 TL: 1/100"),
+            Some(("T5-16".into(), 12))
+        );
+        assert_eq!(
+            parse("MẶT BẰNG BỔ TRỤ TẦNG 5 ÷ 16"),
+            Some(("T5-16".into(), 12))
+        );
+        assert_eq!(
+            parse("MẶT BẰNG BỔ TRỤ TẦNG 27, 28"),
+            Some(("T27-28".into(), 2))
+        );
+        assert_eq!(
+            parse("MẶT BẰNG BỔ TRỤ TẦNG 3, 5, 7"),
+            Some(("T3,5,7".into(), 3))
+        );
+        assert_eq!(
+            parse("CHI TIẾT LANH TÔ TẦNG 2 - TƯỜNG 200"),
+            Some(("T2".into(), 1))
+        );
+        assert_eq!(
+            parse("ĐỊA CHỈ: TẦNG 5, 63-65 ĐIỆN BIÊN PHỦ"),
+            None
+        );
+
+        // When the floor plan title says TẦNG 3,4 (ST=2) and the detail table below only writes
+        // TẦNG 3, scanned rows inherit T3-4 with floor_count = 2.
+        let labels = vec![
+            lbl(0.0, 15_000.0, 0.0, "MẶT BẰNG LANH TÔ, BỔ TRỤ, LAM MẶT TIỀN TẦNG 3,4 TL: 1/100"),
+            lbl(0.0, 7_000.0, 0.0, "CHI TIẾT BỔ TRỤ TẦNG 3"),
+            lbl(0.0, 5_000.0, 0.0, "BT3-1(100x200)"),
+            lbl(500.0, 4_000.0, 0.0, "100"),
+            lbl(-200.0, 3_000.0, FRAC_PI_2, "200"),
+            lbl(0.0, 0.0, 0.0, "L=3100, SL=05"),
+        ];
+        let scan = scan_tables(&labels, &ALL);
+        assert_eq!(
+            scan.pilaster_rows,
+            vec![LintelRow {
+                floor: "T3-4".into(),
+                kh: String::new(),
+                kt: "BT100x200".into(),
+                length_m: 15.5,
+                count: 5,
+                floor_count: 2,
+                floor_height_m: None,
+            }]
+        );
     }
 }

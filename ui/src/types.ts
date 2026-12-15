@@ -146,10 +146,25 @@ export interface LintelTableRow {
   kh: string;
   kt: string;
   kl1t: number;
+  count: number;
+  floorCount: number;
+  floorHeightM?: number | null;
+}
+
+export interface FloorHeightEntry {
+  floor: string;
+  elevationM: number;
+  heightM: number;
+}
+
+export interface FloorHeightsResult {
+  floors: FloorHeightEntry[];
+  usedOcr: boolean;
 }
 
 export interface LintelScanResult {
   rows: LintelTableRow[];
+  pilasterRows: LintelTableRow[];
   incomplete: string[];
   warnings: string[];
 }

@@ -166,7 +166,7 @@ export default function App() {
   const wallMasonry = useWallMasonryExcel(openPdfs, activePdf);
   const lintelRegion =
     active?.regionTarget === "lintel" && regionClosed ? regionPoints : EMPTY_POINTS;
-  const lintel = useLintelScan(doc, lintelRegion, wallMasonry.workbookPath);
+  const lintel = useLintelScan(doc, lintelRegion, wallMasonry.workbookPath, openPdfs);
 
   // Ctrl+S saves the open file, Ctrl+Shift+S under another name. The webview's own "save page" never helps.
   useEffect(() => {

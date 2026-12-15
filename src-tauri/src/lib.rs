@@ -177,6 +177,10 @@ struct WallCodeGroupDto {
     symbols: Vec<PaintSymbolDto>,
 }
 
+fn default_floor_count() -> u32 {
+    1
+}
+
 #[derive(Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LintelRowDto {
@@ -186,12 +190,34 @@ struct LintelRowDto {
     kh: String,
     kt: String,
     kl1t: f64,
+    #[serde(default)]
+    count: u64,
+    #[serde(default = "default_floor_count")]
+    floor_count: u32,
+    #[serde(default)]
+    floor_height_m: Option<f64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FloorHeightEntryDto {
+    floor: String,
+    elevation_m: f64,
+    height_m: f64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FloorHeightsScanDto {
+    floors: Vec<FloorHeightEntryDto>,
+    used_ocr: bool,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct LintelScanDto {
     rows: Vec<LintelRowDto>,
+    pilaster_rows: Vec<LintelRowDto>,
     incomplete: Vec<String>,
     warnings: Vec<String>,
 }
@@ -344,7 +370,7 @@ fn dwg_region(
     })
 }
 
-/// Scans the lintel tables and floor-plan wall matches inside `polygon`.
+/// Scans the lintel and pilaster tables and floor-plan wall matches inside `polygon`.
 #[tauri::command(async)]
 fn dwg_scan_lintels(
     path: String,
@@ -360,44 +386,57 @@ fn dwg_scan_lintels(
             symbols: g.symbols.into_iter().map(Into::into).collect(),
         })
         .collect();
+    let to_dto = |r: thongKeTuong::lintels::LintelRow| LintelRowDto {
+        floor: r.floor,
+        kh: r.kh,
+        kt: r.kt,
+        kl1t: (r.length_m * 100.0).round() / 100.0,
+        count: r.count,
+        floor_count: r.floor_count.max(1),
+        floor_height_m: r.floor_height_m,
+    };
     with_drawing(&state, &path, |drawing| {
         let found = thongKeTuong::lintels::scan_with_walls(drawing, &polygon, &groups);
         LintelScanDto {
-            rows: found
-                .rows
-                .into_iter()
-                .map(|r| LintelRowDto {
-                    floor: r.floor,
-                    kh: r.kh,
-                    kt: r.kt,
-                    kl1t: (r.length_m * 100.0).round() / 100.0,
-                })
-                .collect(),
+            rows: found.rows.into_iter().map(to_dto).collect(),
+            pilaster_rows: found.pilaster_rows.into_iter().map(to_dto).collect(),
             incomplete: found.incomplete,
             warnings: found.warnings,
         }
     })
 }
 
-/// Writes the lintel rows into the "Lanh tô" sheet of `workbook`.
+/// Writes the lintel rows ("Lanh tô") and/or pilaster rows ("Bổ trụ") into `workbook`.
 #[tauri::command(async)]
-fn export_lintel_sheet(workbook: String, rows: Vec<LintelRowDto>) -> Result<String, String> {
+fn export_lintel_sheet(
+    workbook: String,
+    rows: Vec<LintelRowDto>,
+    pilaster_rows: Option<Vec<LintelRowDto>>,
+) -> Result<String, String> {
     if workbook.trim().is_empty() {
         return Err("workbook path is empty".into());
     }
-    if rows.is_empty() {
-        return Err("no lintel rows to export".into());
+    let pilaster_dtos = pilaster_rows.unwrap_or_default();
+    if rows.is_empty() && pilaster_dtos.is_empty() {
+        return Err("no lintel or pilaster rows to export".into());
     }
-    let lintel_rows: Vec<thongKeTuong::lintels::LintelRow> = rows
-        .into_iter()
-        .map(|r| thongKeTuong::lintels::LintelRow {
-            floor: r.floor,
-            kh: r.kh,
-            kt: r.kt,
-            length_m: r.kl1t,
-        })
-        .collect();
-    thongKeTuong::lintel_sheet::write_lintel_sheet(std::path::Path::new(&workbook), &lintel_rows)?;
+    let from_dto = |r: LintelRowDto| thongKeTuong::lintels::LintelRow {
+        floor: r.floor,
+        kh: r.kh,
+        kt: r.kt,
+        length_m: r.kl1t,
+        count: r.count,
+        floor_count: r.floor_count.max(1),
+        floor_height_m: r.floor_height_m,
+    };
+    let lintel_rows: Vec<thongKeTuong::lintels::LintelRow> = rows.into_iter().map(from_dto).collect();
+    let pilasters: Vec<thongKeTuong::lintels::LintelRow> =
+        pilaster_dtos.into_iter().map(from_dto).collect();
+    thongKeTuong::lintel_sheet::write_lintel_and_pilaster_sheets(
+        std::path::Path::new(&workbook),
+        &lintel_rows,
+        &pilasters,
+    )?;
     Ok(workbook)
 }
 
@@ -628,6 +667,33 @@ fn door_item_dto(d: thongKeTuong::doors::Door) -> DoorItemDto {
 }
 
 #[tauri::command(async)]
+fn read_floor_heights_pdf(
+    path: String,
+    first: u32,
+    last: u32,
+    state: State<'_, AppState>,
+) -> Result<FloorHeightsScanDto, String> {
+    let pb = PathBuf::from(&path);
+    let pages: Vec<u32> = (first.min(last)..=first.max(last)).collect();
+    let found = thongKeTuong::floor_heights::read_pdf(&pb, &pages, |page| {
+        let mut renderer = state.pdf_renderer.lock().map_err(|e| e.to_string())?;
+        renderer.png(&pb, page.saturating_sub(1), pdf::SHARP_SIDE)
+    })?;
+    Ok(FloorHeightsScanDto {
+        floors: found
+            .floors
+            .into_iter()
+            .map(|f| FloorHeightEntryDto {
+                floor: f.floor,
+                elevation_m: f.elevation_m,
+                height_m: f.height_m,
+            })
+            .collect(),
+        used_ocr: found.used_ocr,
+    })
+}
+
+#[tauri::command(async)]
 fn read_doors_pdf(path: String, first: u32, last: u32) -> Result<ReadDoorsDto, String> {
     let pb = PathBuf::from(&path);
     let pages: Vec<u32> = (first..=last).collect();
@@ -757,6 +823,7 @@ pub fn run() {
             check_schedule_columns,
             export_beam_excel,
             read_doors_pdf,
+            read_floor_heights_pdf,
             export_doors_excel,
             export_lintel_sheet,
             read_masonry_progress,

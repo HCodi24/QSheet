@@ -1,23 +1,30 @@
+import { useEffect, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
   ChevronDown,
   FileSpreadsheet,
+  FileText,
+  FolderOpen,
   Info,
   Loader2,
   PenTool,
   Pipette,
   Plus,
+  Ruler,
+  Trash2,
   X,
 } from "lucide-react";
 import type { LintelScan } from "../../hooks/useLintelScan";
-import type { RegionShape, WallCodeGroup } from "../../types";
+import type { LintelTableRow, PdfInfo, RegionShape, WallCodeGroup } from "../../types";
+import { PageRangeInput } from "../PageRangeInput";
 import { RegionPicker } from "../RegionPicker";
 
 interface WallMasonryLintelStepProps {
   ready: boolean;
   expanded: boolean;
   onToggle: () => void;
+  openPdfs: PdfInfo[];
   dwgName: string | null;
   hasDwg: boolean;
   scan: LintelScan;
@@ -54,10 +61,460 @@ function findSharedSymbolPairs(groups: WallCodeGroup[]): string[] {
   return pairs;
 }
 
+function FloorHeightCell({
+  value,
+  ariaLabel,
+  onCommit,
+}: {
+  value: number | null | undefined;
+  ariaLabel: string;
+  onCommit: (next: number | null) => void;
+}) {
+  const formatted =
+    value !== null && value !== undefined && Number.isFinite(value) && value > 0
+      ? value.toFixed(2)
+      : "";
+  const [draft, setDraft] = useState(formatted);
+
+  useEffect(() => {
+    setDraft(formatted);
+  }, [formatted]);
+
+  const commit = () => {
+    const cleaned = draft.trim().replace(",", ".");
+    if (!cleaned) {
+      if (value !== null && value !== undefined) onCommit(null);
+      setDraft("");
+      return;
+    }
+    const parsed = Number.parseFloat(cleaned);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      const rounded = Math.round(parsed * 100) / 100;
+      if (rounded !== value) onCommit(rounded);
+      setDraft(rounded.toFixed(2));
+    } else {
+      setDraft(formatted);
+    }
+  };
+
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      value={draft}
+      aria-label={ariaLabel}
+      placeholder="—"
+      onChange={(e) => setDraft(e.target.value.replace(/[^0-9.,]/g, ""))}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.currentTarget.blur();
+        }
+      }}
+      className={`w-12 px-1 py-0.5 text-right rounded border border-transparent hover:border-slate-200 dark:hover:border-slate-700 focus:border-[#1E3A8A] dark:focus:border-[#3b82f6] bg-transparent text-slate-700 dark:text-slate-200 placeholder:text-slate-300 dark:placeholder:text-slate-600 ${FOCUS_RING}`}
+    />
+  );
+}
+
+function FloorCountCell({
+  value,
+  ariaLabel,
+  onCommit,
+}: {
+  value: number;
+  ariaLabel: string;
+  onCommit: (next: number) => void;
+}) {
+  const safe = Math.max(1, Math.round(value || 1));
+  const [draft, setDraft] = useState(String(safe));
+
+  useEffect(() => {
+    setDraft(String(safe));
+  }, [safe]);
+
+  const commit = () => {
+    const parsed = Number.parseInt(draft.trim(), 10);
+    if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 99) {
+      if (parsed !== safe) onCommit(parsed);
+      setDraft(String(parsed));
+    } else {
+      setDraft(String(safe));
+    }
+  };
+
+  return (
+    <input
+      type="text"
+      inputMode="numeric"
+      value={draft}
+      aria-label={ariaLabel}
+      onChange={(e) => setDraft(e.target.value.replace(/[^0-9]/g, ""))}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+      }}
+      className={`w-8 px-1 py-0.5 text-center rounded border border-transparent hover:border-slate-200 dark:hover:border-slate-700 focus:border-[#1E3A8A] dark:focus:border-[#3b82f6] bg-transparent text-slate-700 dark:text-slate-200 ${FOCUS_RING}`}
+    />
+  );
+}
+
+function ResultTable({
+  title,
+  rows,
+  isPilaster = false,
+  onUpdateRow,
+}: {
+  title: string;
+  rows: LintelTableRow[];
+  isPilaster?: boolean;
+  onUpdateRow: (
+    index: number,
+    patch: Partial<Pick<LintelTableRow, "floor" | "kh" | "floorCount" | "floorHeightM">>
+  ) => void;
+}) {
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+          {title}
+        </span>
+        <span className="text-[10px] font-mono tabular-nums text-slate-400 dark:text-slate-500">
+          {rows.length} dòng
+        </span>
+      </div>
+      <div className="rounded-lg border border-slate-200 dark:border-slate-700 overflow-x-auto">
+        <table className="w-full text-[11px] font-mono tabular-nums">
+          <thead className="bg-slate-50 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400">
+            <tr>
+              <th className="text-center px-1.5 py-1 font-sans font-semibold">TẦNG</th>
+              <th className="text-center px-1.5 py-1 font-sans font-semibold">KH</th>
+              <th className="text-left px-1.5 py-1 font-sans font-semibold">KT</th>
+              {isPilaster ? (
+                <>
+                  <th
+                    title="Chiều cao tầng (m) — để trống nếu chưa quét"
+                    className="text-right px-1.5 py-1 font-sans font-semibold whitespace-nowrap"
+                  >
+                    CAO TẦNG
+                  </th>
+                  <th
+                    title="Số lượng bổ trụ nằm trong tường"
+                    className="text-center px-1.5 py-1 font-sans font-semibold whitespace-nowrap"
+                  >
+                    SL
+                  </th>
+                  <th
+                    title="Khối lượng 1 tầng = CHIỀU CAO BT × SL (GIAO DẦM/SÀN nhập trên Excel)"
+                    className="text-right px-1.5 py-1 font-semibold whitespace-nowrap"
+                  >
+                    KL 1T
+                  </th>
+                  <th
+                    title="Số tầng lặp lại (VD: T3-4 → 2)"
+                    className="text-center px-1.5 py-1 font-sans font-semibold whitespace-nowrap"
+                  >
+                    ST
+                  </th>
+                  <th
+                    title="Tổng khối lượng = KL 1T × ST"
+                    className="text-right px-1.5 py-1 font-semibold whitespace-nowrap"
+                  >
+                    TỔNG KL
+                  </th>
+                </>
+              ) : (
+                <th className="text-right px-1.5 py-1 font-semibold whitespace-nowrap">KL 1T</th>
+              )}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+            {rows.map((row, index) => {
+              const st = Math.max(1, Math.round(row.floorCount || 1));
+              const hasHeight =
+                row.floorHeightM !== null &&
+                row.floorHeightM !== undefined &&
+                Number.isFinite(row.floorHeightM) &&
+                row.floorHeightM > 0;
+              const pilasterKl1t = hasHeight ? row.floorHeightM! * row.count : null;
+              const pilasterTotalKl = pilasterKl1t !== null ? pilasterKl1t * st : null;
+              return (
+                <tr key={`${title}-${row.floor}-${row.kh}-${row.kt}-${index}`}>
+                  <td className="px-1 py-1 text-center">
+                    <input
+                      type="text"
+                      value={row.floor}
+                      aria-label={`${title} tầng dòng ${index + 1}`}
+                      placeholder="—"
+                      onChange={(e) =>
+                        onUpdateRow(index, {
+                          floor: e.target.value.toUpperCase(),
+                        })
+                      }
+                      className={`w-12 px-1 py-0.5 text-center rounded border border-transparent hover:border-slate-200 dark:hover:border-slate-700 focus:border-[#1E3A8A] dark:focus:border-[#3b82f6] bg-transparent text-slate-700 dark:text-slate-200 ${FOCUS_RING}`}
+                    />
+                  </td>
+                  <td className="px-1 py-1 text-center">
+                    <input
+                      type="text"
+                      value={row.kh}
+                      aria-label={`${title} kí hiệu tường dòng ${index + 1}`}
+                      placeholder="—"
+                      onChange={(e) =>
+                        onUpdateRow(index, {
+                          kh: e.target.value.toUpperCase(),
+                        })
+                      }
+                      className={`w-[66px] px-1 py-0.5 text-center rounded border hover:border-slate-200 dark:hover:border-slate-700 focus:border-[#1E3A8A] dark:focus:border-[#3b82f6] ${
+                        row.kh
+                          ? "border-transparent bg-transparent text-slate-700 dark:text-slate-200"
+                          : "border-amber-300/70 dark:border-amber-700/60 bg-amber-50/50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 placeholder:text-amber-500/70"
+                      } ${FOCUS_RING}`}
+                    />
+                  </td>
+                  <td className="px-1.5 py-1 font-sans font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                    {row.kt}
+                  </td>
+                  {isPilaster ? (
+                    <>
+                      <td className="px-1 py-1 text-right">
+                        <FloorHeightCell
+                          value={row.floorHeightM}
+                          ariaLabel={`${title} cao tầng dòng ${index + 1}`}
+                          onCommit={(floorHeightM) => onUpdateRow(index, { floorHeightM })}
+                        />
+                      </td>
+                      <td className="px-1.5 py-1 text-center text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                        {row.count}
+                      </td>
+                      <td className="px-1.5 py-1 text-right text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                        {pilasterKl1t !== null ? pilasterKl1t.toFixed(2) : "—"}
+                      </td>
+                      <td className="px-1 py-1 text-center">
+                        <FloorCountCell
+                          value={st}
+                          ariaLabel={`${title} số tầng dòng ${index + 1}`}
+                          onCommit={(floorCount) => onUpdateRow(index, { floorCount })}
+                        />
+                      </td>
+                      <td className="px-1.5 py-1 text-right font-semibold text-slate-800 dark:text-slate-100 whitespace-nowrap">
+                        {pilasterTotalKl !== null ? pilasterTotalKl.toFixed(2) : "—"}
+                      </td>
+                    </>
+                  ) : (
+                    <td className="px-1.5 py-1 text-right text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                      {row.kl1t.toFixed(2)}
+                    </td>
+                  )}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {isPilaster && (
+        <p className="text-[10px] text-slate-400 dark:text-slate-500 leading-snug">
+          Excel xuất đủ 10 cột (cột GIAO DẦM/SÀN để trống; CHIỀU CAO BT, KL 1T, TỔNG KL có sẵn
+          công thức).
+        </p>
+      )}
+    </div>
+  );
+}
+
+function PilasterFloorHeightCard({
+  openPdfs,
+  pilasterRows,
+  scan,
+}: {
+  openPdfs: PdfInfo[];
+  pilasterRows: LintelTableRow[];
+  scan: LintelScan;
+}) {
+  const scanningHeights = scan.floorHeightStatus === "scanning";
+  const pdf = scan.floorHeightPdf;
+  const pageCount = Math.max(1, pdf?.pageCount ?? 1);
+
+  // Summarize ONLY the floors currently present in the Bổ trụ table.
+  const floorSummary = new Map<string, number | null>();
+  for (const row of pilasterRows) {
+    const f = row.floor.trim();
+    if (!f) continue;
+    const prev = floorSummary.get(f);
+    const val =
+      row.floorHeightM !== null &&
+      row.floorHeightM !== undefined &&
+      Number.isFinite(row.floorHeightM) &&
+      row.floorHeightM > 0
+        ? row.floorHeightM
+        : null;
+    if (prev === undefined || (prev === null && val !== null)) {
+      floorSummary.set(f, val);
+    }
+  }
+  const matchedEntries = Array.from(floorSummary.entries()).filter(
+    (entry): entry is [string, number] => entry[1] !== null
+  );
+  const missingFloors = Array.from(floorSummary.entries())
+    .filter((entry) => entry[1] === null)
+    .map(([floor]) => floor);
+
+  return (
+    <div className="rounded-lg border border-slate-200/90 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/40 p-2 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 min-w-0 text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+          <Ruler
+            className="w-3.5 h-3.5 text-[#1E3A8A] dark:text-[#60a5fa] shrink-0"
+            strokeWidth={1.5}
+          />
+          <span className="truncate">Cao tầng (tuỳ chọn)</span>
+        </span>
+
+        <div className="flex items-center gap-1 shrink-0">
+          <div className="inline-flex items-center rounded-md bg-slate-200/70 dark:bg-slate-900/80 p-0.5 text-[10px] font-semibold">
+            <span className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-800 text-[#1E3A8A] dark:text-[#60a5fa] shadow-xs">
+              PDF
+            </span>
+            <span
+              title="Quét cao tầng từ DWG sẽ bổ sung tiếp"
+              className="px-1.5 py-0.5 text-slate-400 dark:text-slate-500 cursor-default select-none"
+            >
+              DWG
+            </span>
+          </div>
+          {matchedEntries.length > 0 && (
+            <button
+              type="button"
+              onClick={scan.clearFloorHeights}
+              disabled={scanningHeights}
+              title="Xoá cao tầng đã quét (vẫn giữ cột trong sheet)"
+              aria-label="Xoá cao tầng đã quét"
+              className={`w-6 h-6 grid place-items-center rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 dark:hover:text-rose-400 cursor-pointer transition-colors duration-150 ${FOCUS_RING}`}
+            >
+              <Trash2 className="w-3 h-3" strokeWidth={1.5} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {!pdf ? (
+        <button
+          type="button"
+          onClick={() => void scan.pickFloorHeightPdf()}
+          className={`w-full h-8 px-2.5 inline-flex items-center justify-center gap-1.5 rounded-lg text-[11px] font-semibold border border-dashed border-slate-300 dark:border-slate-700 bg-white/70 dark:bg-slate-900/50 text-slate-700 dark:text-slate-200 hover:border-[#1E3A8A]/50 hover:text-[#1E3A8A] dark:hover:border-[#3b82f6]/50 dark:hover:text-[#60a5fa] cursor-pointer transition-colors duration-150 ${FOCUS_RING}`}
+        >
+          <FileText className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
+          <span>Chọn PDF mặt cắt / mặt đứng…</span>
+        </button>
+      ) : (
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-1.5">
+            {openPdfs.length > 1 && openPdfs.some((p) => p.path === pdf.path) ? (
+              <select
+                aria-label="Chọn file PDF mặt cắt cao tầng"
+                value={pdf.path}
+                onChange={(e) => {
+                  const found = openPdfs.find((p) => p.path === e.target.value);
+                  if (found) scan.selectFloorHeightPdf(found);
+                }}
+                className={`flex-1 min-w-0 h-7 px-2 rounded-md text-[11px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 ${FOCUS_RING}`}
+              >
+                {openPdfs.map((item) => (
+                  <option key={item.path} value={item.path}>
+                    {item.name} ({item.pageCount} tr.)
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <div
+                title={pdf.path}
+                className="flex-1 min-w-0 h-7 px-2 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center gap-1.5 text-[11px]"
+              >
+                <FileText
+                  className="w-3 h-3 text-[#1E3A8A] dark:text-[#60a5fa] shrink-0"
+                  strokeWidth={1.5}
+                />
+                <span className="truncate font-medium text-slate-700 dark:text-slate-200">
+                  {pdf.name}
+                </span>
+                <span className="ml-auto font-mono tabular-nums text-[10px] text-slate-400 shrink-0">
+                  {pdf.pageCount} tr.
+                </span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => void scan.pickFloorHeightPdf()}
+              disabled={scanningHeights}
+              title="Chọn file PDF khác"
+              aria-label="Chọn file PDF mặt cắt khác"
+              className={`h-7 px-2 inline-flex items-center gap-1 rounded-md text-[11px] font-medium border border-slate-900/[0.12] dark:border-white/[0.12] bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-45 cursor-pointer disabled:cursor-default shrink-0 transition-colors duration-150 ${FOCUS_RING}`}
+            >
+              <FolderOpen className="w-3 h-3" strokeWidth={1.5} />
+              <span>Đổi</span>
+            </button>
+          </div>
+
+          <PageRangeInput
+            range={scan.floorHeightRange}
+            pageCount={pageCount}
+            onChange={scan.setFloorHeightRange}
+          />
+
+          <button
+            type="button"
+            disabled={scanningHeights}
+            onClick={() => void scan.scanFloorHeightsPdf()}
+            className={`w-full h-7 px-2.5 inline-flex items-center justify-center gap-1.5 rounded-md text-[11px] font-semibold border border-[#1E3A8A]/30 dark:border-[#3b82f6]/40 bg-[#1E3A8A]/[0.08] hover:bg-[#1E3A8A]/[0.14] dark:bg-[#3b82f6]/15 dark:hover:bg-[#3b82f6]/25 text-[#1E3A8A] dark:text-[#93c5fd] cursor-pointer disabled:opacity-45 disabled:cursor-default transition-colors duration-150 ${FOCUS_RING}`}
+          >
+            {scanningHeights ? (
+              <Loader2 className="w-3 h-3 shrink-0 animate-spin" strokeWidth={1.6} />
+            ) : (
+              <Ruler className="w-3 h-3 shrink-0" strokeWidth={1.6} />
+            )}
+            <span>
+              {scanningHeights
+                ? "Đang quét cao tầng…"
+                : scan.hasScannedFloorHeights
+                  ? "Quét lại cao tầng (PDF)"
+                  : "Quét cao tầng (PDF)"}
+            </span>
+          </button>
+        </div>
+      )}
+
+      {scan.floorHeightStatus === "done" && matchedEntries.length > 0 && (
+        <p className="text-[11px] text-emerald-700 dark:text-emerald-400 leading-snug">
+          Đã lấy:{" "}
+          <span className="font-mono font-semibold">
+            {matchedEntries.map(([f, h]) => `${f} (${h.toFixed(2)} m)`).join(", ")}
+          </span>
+          {scan.floorHeightUsedOcr ? " · OCR" : ""}
+        </p>
+      )}
+
+      {scan.floorHeightStatus === "done" && missingFloors.length > 0 && (
+        <p className="text-[11px] text-amber-700 dark:text-amber-400 leading-snug">
+          Chưa thấy cao độ trên trang này cho:{" "}
+          <span className="font-mono font-semibold">{missingFloors.join(", ")}</span> (có thể nhập
+          tay trực tiếp ở cột CAO TẦNG).
+        </p>
+      )}
+
+      {scan.floorHeightStatus === "error" && scan.floorHeightError && (
+        <p className="text-[11px] text-rose-600 dark:text-rose-400 leading-snug break-words">
+          {scan.floorHeightError}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function WallMasonryLintelStep({
   ready,
   expanded,
   onToggle,
+  openPdfs,
   dwgName,
   hasDwg,
   scan,
@@ -69,6 +526,8 @@ export function WallMasonryLintelStep({
   onClearRegion,
 }: WallMasonryLintelStepProps) {
   const rows = scan.rows;
+  const pilasterRows = scan.pilasterRows;
+  const hasAnyRows = rows.length > 0 || pilasterRows.length > 0;
   const scanning = scan.status === "scanning";
   const canScan = ready && hasDwg && !scanning;
   const exporting = scan.exportStatus === "exporting";
@@ -80,6 +539,14 @@ export function WallMasonryLintelStep({
     scan.status !== "idle" ||
     scan.warnings.length > 0 ||
     scan.incomplete.length > 0;
+  const doneBadge =
+    rows.length > 0 && pilasterRows.length > 0
+      ? `${rows.length} LT · ${pilasterRows.length} BT`
+      : rows.length > 0
+        ? `${rows.length} LT`
+        : pilasterRows.length > 0
+          ? `${pilasterRows.length} BT`
+          : "0 dòng";
   const badge = !ready
     ? "Chờ bước 1"
     : scanning
@@ -87,8 +554,19 @@ export function WallMasonryLintelStep({
       : scan.status === "error"
         ? "Lỗi"
         : scan.status === "done"
-          ? `${rows.length} dòng`
+          ? doneBadge
           : "Chưa quét";
+  const exportLabel = exporting
+    ? "Đang xuất…"
+    : rows.length > 0 && pilasterRows.length > 0
+      ? "Xuất Excel (Lanh tô & Bổ trụ)"
+      : pilasterRows.length > 0
+        ? "Xuất Excel (sheet Bổ trụ)"
+        : "Xuất Excel (sheet Lanh tô)";
+  const exportedSheetsLabel =
+    scan.exportedSheets.length > 0
+      ? scan.exportedSheets.map((s) => `"${s}"`).join(" & ")
+      : '"Lanh tô"';
 
   return (
     <div className="space-y-2.5">
@@ -137,14 +615,14 @@ export function WallMasonryLintelStep({
         <div className="space-y-2.5 pt-0.5">
           {!ready && (
             <p className="text-[11px] text-amber-700 dark:text-amber-400 bg-amber-50/80 dark:bg-amber-950/30 border border-amber-500/20 rounded-lg px-2.5 py-1.5">
-              Hoàn thành Bước 1 (Data cửa) trước khi quét lanh tô.
+              Hoàn thành Bước 1 (Data cửa) trước khi quét.
             </p>
           )}
 
-          {/* Active DWG file (single compact row) */}
-          {dwgName ? (
+          {/* Active or last-scanned DWG file (single compact row) */}
+          {dwgName || scan.scannedDwgName ? (
             <div
-              title={dwgName}
+              title={dwgName ?? scan.scannedDwgName ?? undefined}
               className="h-8 px-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center gap-1.5 text-xs"
             >
               <PenTool
@@ -152,10 +630,10 @@ export function WallMasonryLintelStep({
                 strokeWidth={1.5}
               />
               <span className="truncate font-medium text-slate-700 dark:text-slate-200">
-                {dwgName}
+                {dwgName ?? scan.scannedDwgName}
               </span>
               <span className="ml-auto font-mono text-[10px] font-semibold uppercase text-slate-400 shrink-0">
-                DWG
+                {dwgName ? "DWG" : "Đã quét"}
               </span>
             </div>
           ) : (
@@ -319,7 +797,7 @@ export function WallMasonryLintelStep({
                     strokeWidth={1.5}
                   />
                   <span className="text-slate-600 dark:text-slate-300">
-                    Đang quét lanh tô trong vùng…
+                    Đang quét lanh tô &amp; bổ trụ trong vùng…
                   </span>
                 </>
               ) : selecting ? (
@@ -331,18 +809,14 @@ export function WallMasonryLintelStep({
               ) : hasRegion ? (
                 "Đã chọn vùng — đổi mã tường sẽ tự quét lại."
               ) : (
-                "Khoanh vùng chứa mặt bằng & bảng chi tiết lanh tô để quét."
+                "Khoanh vùng chứa mặt bằng & bảng chi tiết lanh tô, bổ trụ để quét."
               )
             }
           />
 
-          {/* Lintel table (only shown once scanned or when notices exist) */}
+          {/* Lintel & Pilaster results (only shown once scanned or when notices exist) */}
           {showResults && (
-            <div className="space-y-1.5">
-              <span className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Bảng lanh tô
-              </span>
-
+            <div className="space-y-2">
               {scan.status === "error" && (
                 <div className="flex items-start gap-2 p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-700 dark:text-rose-300">
                   <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
@@ -350,121 +824,74 @@ export function WallMasonryLintelStep({
                 </div>
               )}
 
-              {scan.status === "done" && rows.length === 0 && (
+              {scan.status === "done" && !hasAnyRows && (
                 <p className="text-[11px] text-slate-400 dark:text-slate-500 leading-relaxed">
-                  Không đọc được bảng chi tiết lanh tô nào trong vùng
+                  Không đọc được bảng chi tiết lanh tô hoặc bổ trụ nào trong vùng
                 </p>
               )}
 
-            {scan.status === "done" && rows.length > 0 && (
-              <>
-                <div className="rounded-lg border border-slate-200 dark:border-slate-700 overflow-x-auto">
-                  <table className="w-full text-[11px] font-mono tabular-nums">
-                    <thead className="bg-slate-50 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400">
-                      <tr>
-                        <th className="text-center px-1.5 py-1 font-sans font-semibold">
-                          TẦNG
-                        </th>
-                        <th className="text-center px-1.5 py-1 font-sans font-semibold">
-                          KH
-                        </th>
-                        <th className="text-left px-1.5 py-1 font-sans font-semibold">
-                          KT
-                        </th>
-                        <th className="text-right px-1.5 py-1 font-semibold whitespace-nowrap">
-                          KL 1T
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {rows.map((row, index) => (
-                        <tr key={`${row.floor}-${row.kh}-${row.kt}-${index}`}>
-                          <td className="px-1 py-1 text-center">
-                            <input
-                              type="text"
-                              value={row.floor}
-                              aria-label={`Tầng dòng ${index + 1}`}
-                              placeholder="—"
-                              onChange={(e) =>
-                                scan.updateRow(index, {
-                                  floor: e.target.value.toUpperCase(),
-                                })
-                              }
-                              className={`w-10 px-1 py-0.5 text-center rounded border border-transparent hover:border-slate-200 dark:hover:border-slate-700 focus:border-[#1E3A8A] dark:focus:border-[#3b82f6] bg-transparent text-slate-700 dark:text-slate-200 ${FOCUS_RING}`}
-                            />
-                          </td>
-                          <td className="px-1 py-1 text-center">
-                            <input
-                              type="text"
-                              value={row.kh}
-                              aria-label={`Kí hiệu tường dòng ${index + 1}`}
-                              placeholder="—"
-                              onChange={(e) =>
-                                scan.updateRow(index, {
-                                  kh: e.target.value.toUpperCase(),
-                                })
-                              }
-                              className={`w-[66px] px-1 py-0.5 text-center rounded border hover:border-slate-200 dark:hover:border-slate-700 focus:border-[#1E3A8A] dark:focus:border-[#3b82f6] ${
-                                row.kh
-                                  ? "border-transparent bg-transparent text-slate-700 dark:text-slate-200"
-                                  : "border-amber-300/70 dark:border-amber-700/60 bg-amber-50/50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 placeholder:text-amber-500/70"
-                              } ${FOCUS_RING}`}
-                            />
-                          </td>
-                          <td className="px-1.5 py-1 font-sans font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap">
-                            {row.kt}
-                          </td>
-                          <td className="px-1.5 py-1 text-right text-slate-700 dark:text-slate-200 whitespace-nowrap">
-                            {row.kl1t.toFixed(2)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-
-                <button
-                  type="button"
-                  disabled={exporting}
-                  onClick={() => void scan.exportSheet()}
-                  className={`w-full h-8 px-3 inline-flex items-center justify-center gap-1.5 rounded-lg text-xs font-semibold bg-[#1E3A8A] text-white cursor-pointer disabled:opacity-45 disabled:cursor-default ${FOCUS_RING}`}
-                >
-                  {exporting ? (
-                    <Loader2
-                      className="w-3.5 h-3.5 shrink-0 animate-spin"
-                      strokeWidth={1.5}
-                    />
-                  ) : (
-                    <FileSpreadsheet
-                      className="w-3.5 h-3.5 shrink-0"
-                      strokeWidth={1.5}
-                    />
+              {scan.status === "done" && hasAnyRows && (
+                <>
+                  {rows.length > 0 && (
+                    <ResultTable title="Lanh tô" rows={rows} onUpdateRow={scan.updateRow} />
                   )}
-                  <span>
-                    {exporting ? "Đang xuất…" : "Xuất Excel (sheet Lanh tô)"}
-                  </span>
-                </button>
 
-                {scan.exportStatus === "done" && exportedName && (
-                  <p className="flex items-start gap-1.5 text-[11px] text-emerald-700 dark:text-emerald-400 leading-relaxed">
-                    <CheckCircle2
-                      className="w-3.5 h-3.5 shrink-0 mt-0.5"
-                      strokeWidth={1.5}
-                    />
-                    <span className="break-words">
-                      Đã ghi sheet "Lanh tô" vào {exportedName}
-                    </span>
-                  </p>
-                )}
+                  {pilasterRows.length > 0 && (
+                    <>
+                      <ResultTable
+                        title="Bổ trụ"
+                        rows={pilasterRows}
+                        isPilaster
+                        onUpdateRow={scan.updatePilasterRow}
+                      />
+                      <PilasterFloorHeightCard
+                        openPdfs={openPdfs}
+                        pilasterRows={pilasterRows}
+                        scan={scan}
+                      />
+                    </>
+                  )}
 
-                {scan.exportStatus === "error" && (
-                  <div className="flex items-start gap-2 p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-700 dark:text-rose-300">
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                    <span className="break-words">{scan.exportError}</span>
-                  </div>
-                )}
-              </>
-            )}
+                  <button
+                    type="button"
+                    disabled={exporting}
+                    onClick={() => void scan.exportSheet()}
+                    className={`w-full h-8 px-3 inline-flex items-center justify-center gap-1.5 rounded-lg text-xs font-semibold bg-[#1E3A8A] text-white cursor-pointer disabled:opacity-45 disabled:cursor-default ${FOCUS_RING}`}
+                  >
+                    {exporting ? (
+                      <Loader2
+                        className="w-3.5 h-3.5 shrink-0 animate-spin"
+                        strokeWidth={1.5}
+                      />
+                    ) : (
+                      <FileSpreadsheet
+                        className="w-3.5 h-3.5 shrink-0"
+                        strokeWidth={1.5}
+                      />
+                    )}
+                    <span>{exportLabel}</span>
+                  </button>
+
+                  {scan.exportStatus === "done" && exportedName && (
+                    <p className="flex items-start gap-1.5 text-[11px] text-emerald-700 dark:text-emerald-400 leading-relaxed">
+                      <CheckCircle2
+                        className="w-3.5 h-3.5 shrink-0 mt-0.5"
+                        strokeWidth={1.5}
+                      />
+                      <span className="break-words">
+                        Đã ghi sheet {exportedSheetsLabel} vào {exportedName}
+                      </span>
+                    </p>
+                  )}
+
+                  {scan.exportStatus === "error" && (
+                    <div className="flex items-start gap-2 p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-700 dark:text-rose-300">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span className="break-words">{scan.exportError}</span>
+                    </div>
+                  )}
+                </>
+              )}
 
             {scan.warnings.length > 0 && (
               <div className="rounded-lg bg-amber-50/80 dark:bg-amber-950/30 border border-amber-500/20 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-400 space-y-1">

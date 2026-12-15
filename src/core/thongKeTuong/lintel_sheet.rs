@@ -2,11 +2,12 @@ use crate::core::thongKeTuong::lintels::LintelRow;
 use std::path::Path;
 use umya_spreadsheet::{
     Border, Coordinate, HorizontalAlignmentValues, NumberingFormat, Pane, PaneStateValues,
-    PaneValues, SheetView, Style, VerticalAlignmentValues, Worksheet,
+    PaneValues, SheetView, Spreadsheet, Style, VerticalAlignmentValues, Worksheet,
 };
 
-/// The sheet the lintel table lives in.
+/// The sheets the lintel and pilaster tables live in.
 const SHEET: &str = "Lanh tô";
+const PILASTER_SHEET: &str = "Bổ trụ";
 
 /// Styling constants matched to the `data` (doors) sheet in `doors.rs`.
 const FONT_NAME: &str = "Calibri";
@@ -21,7 +22,13 @@ const MIN_KH_COL_WIDTH: f64 = 16.0;
 const MAX_KH_COL_WIDTH: f64 = 28.0;
 const MIN_KT_COL_WIDTH: f64 = 18.0;
 const MAX_KT_COL_WIDTH: f64 = 36.0;
-const KL_COL_WIDTH: f64 = 18.0;
+const SL_COL_WIDTH: f64 = 10.0;
+const ST_COL_WIDTH: f64 = 10.0;
+const KL_COL_WIDTH: f64 = 16.0;
+const FLOOR_HEIGHT_COL_WIDTH: f64 = 15.0;
+const BEAM_SLAB_COL_WIDTH: f64 = 16.0;
+const PILASTER_HEIGHT_COL_WIDTH: f64 = 16.0;
+const TOTAL_KL_COL_WIDTH: f64 = 16.0;
 
 fn set_thin_border(border: &mut Border) {
     border.set_border_style(Border::BORDER_THIN);
@@ -61,6 +68,16 @@ fn apply_code_style(style: &mut Style) {
         .set_horizontal(HorizontalAlignmentValues::Center);
 }
 
+fn apply_count_style(style: &mut Style) {
+    apply_base_cell_style(style);
+    style
+        .get_alignment_mut()
+        .set_horizontal(HorizontalAlignmentValues::Center);
+    style
+        .get_number_format_mut()
+        .set_format_code(NumberingFormat::FORMAT_NUMBER);
+}
+
 fn apply_length_style(style: &mut Style) {
     apply_base_cell_style(style);
     style
@@ -91,26 +108,16 @@ fn freeze_header_row(sheet: &mut Worksheet) {
     }
 }
 
-/// Writes `rows` (`TẦNG | KH | KT | KL 1T (m)`) into the "Lanh tô" sheet of `workbook`,
-/// replacing it when it already exists. Other sheets of the workbook are left untouched.
-pub fn write_lintel_sheet(workbook: &Path, rows: &[LintelRow]) -> Result<(), String> {
-    if workbook.extension().is_none() {
-        return Err(format!(
-            "đường dẫn workbook không có phần mở rộng: {}",
-            workbook.display()
-        ));
-    }
-    let mut book = if workbook.exists() {
-        let mut book = umya_spreadsheet::reader::xlsx::read(workbook)
-            .map_err(|e| format!("không đọc được workbook {}: {e}", workbook.display()))?;
-        let _ = book.remove_sheet_by_name(SHEET);
-        book
-    } else {
-        umya_spreadsheet::new_file_empty_worksheet()
-    };
+fn write_named_sheet(
+    book: &mut Spreadsheet,
+    sheet_name: &str,
+    rows: &[LintelRow],
+    is_pilaster: bool,
+) -> Result<(), String> {
+    let _ = book.remove_sheet_by_name(sheet_name);
     let sheet = book
-        .new_sheet(SHEET)
-        .map_err(|e| format!("không tạo được sheet {SHEET}: {e}"))?;
+        .new_sheet(sheet_name)
+        .map_err(|e| format!("không tạo được sheet {sheet_name}: {e}"))?;
 
     let longest_floor = rows
         .iter()
@@ -127,17 +134,47 @@ pub fn write_lintel_sheet(workbook: &Path, rows: &[LintelRow]) -> Result<(), Str
     sheet.get_column_dimension_mut("A").set_width(floor_width);
     sheet.get_column_dimension_mut("B").set_width(kh_width);
     sheet.get_column_dimension_mut("C").set_width(kt_width);
-    sheet.get_column_dimension_mut("D").set_width(KL_COL_WIDTH);
+    if is_pilaster {
+        sheet
+            .get_column_dimension_mut("D")
+            .set_width(FLOOR_HEIGHT_COL_WIDTH);
+        sheet
+            .get_column_dimension_mut("E")
+            .set_width(BEAM_SLAB_COL_WIDTH);
+        sheet
+            .get_column_dimension_mut("F")
+            .set_width(PILASTER_HEIGHT_COL_WIDTH);
+        sheet.get_column_dimension_mut("G").set_width(SL_COL_WIDTH);
+        sheet.get_column_dimension_mut("H").set_width(KL_COL_WIDTH);
+        sheet.get_column_dimension_mut("I").set_width(ST_COL_WIDTH);
+        sheet
+            .get_column_dimension_mut("J")
+            .set_width(TOTAL_KL_COL_WIDTH);
+    } else {
+        sheet.get_column_dimension_mut("D").set_width(KL_COL_WIDTH);
+    }
     sheet.get_row_dimension_mut(&1).set_height(HEADER_HEIGHT_PT);
 
-    for (coord, label) in [
-        ("A1", "TẦNG"),
-        ("B1", "KH"),
-        ("C1", "KT"),
-        ("D1", "KL 1T\n(m)"),
-    ] {
+    for (coord, label) in [("A1", "TẦNG"), ("B1", "KH"), ("C1", "KT")] {
         sheet.get_cell_mut(coord).set_value(label);
         apply_header_style(sheet.get_style_mut(coord));
+    }
+    if is_pilaster {
+        for (coord, label) in [
+            ("D1", "CAO TẦNG\n(m)"),
+            ("E1", "GIAO DẦM/SÀN\n(m)"),
+            ("F1", "CHIỀU CAO\nBT (m)"),
+            ("G1", "SL"),
+            ("H1", "KL 1T\n(m)"),
+            ("I1", "ST"),
+            ("J1", "TỔNG KL\n(m)"),
+        ] {
+            sheet.get_cell_mut(coord).set_value(label);
+            apply_header_style(sheet.get_style_mut(coord));
+        }
+    } else {
+        sheet.get_cell_mut("D1").set_value("KL 1T\n(m)");
+        apply_header_style(sheet.get_style_mut("D1"));
     }
 
     for (index, item) in rows.iter().enumerate() {
@@ -148,13 +185,105 @@ pub fn write_lintel_sheet(workbook: &Path, rows: &[LintelRow]) -> Result<(), Str
         apply_code_style(sheet.get_style_mut((2, row)));
         sheet.get_cell_mut((3, row)).set_value(item.kt.as_str());
         apply_code_style(sheet.get_style_mut((3, row)));
-        sheet
-            .get_cell_mut((4, row))
-            .set_value_number((item.length_m * 100.0).round() / 100.0);
-        apply_length_style(sheet.get_style_mut((4, row)));
+        if is_pilaster {
+            let floor_h = item
+                .floor_height_m
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .map(|v| (v * 100.0).round() / 100.0);
+            let st = item.floor_count.max(1);
+
+            // Col D: CAO TẦNG (blank styled cell if unscanned)
+            if let Some(h) = floor_h {
+                sheet.get_cell_mut((4, row)).set_value_number(h);
+            } else {
+                sheet.get_cell_mut((4, row));
+            }
+            apply_length_style(sheet.get_style_mut((4, row)));
+
+            // Col E: GIAO DẦM/SÀN (left blank for user input)
+            sheet.get_cell_mut((5, row));
+            apply_length_style(sheet.get_style_mut((5, row)));
+
+            // Col F: CHIỀU CAO BT = CAO TẦNG - GIAO DẦM/SÀN
+            let bt_h_cell = sheet.get_cell_mut((6, row));
+            bt_h_cell.set_formula(format!("IF(D{row}=\"\",\"\",D{row}-E{row})"));
+            if let Some(h) = floor_h {
+                bt_h_cell.set_formula_result_default(format!("{h:.2}"));
+            }
+            apply_length_style(sheet.get_style_mut((6, row)));
+
+            // Col G: SL (in-wall pilaster count)
+            sheet
+                .get_cell_mut((7, row))
+                .set_value_number(item.count as f64);
+            apply_count_style(sheet.get_style_mut((7, row)));
+
+            // Col H: KL 1T = CHIỀU CAO BT * SL
+            let kl_1t_cell = sheet.get_cell_mut((8, row));
+            kl_1t_cell.set_formula(format!("IF(F{row}=\"\",\"\",F{row}*G{row})"));
+            if let Some(h) = floor_h {
+                let kl = (h * item.count as f64 * 100.0).round() / 100.0;
+                kl_1t_cell.set_formula_result_default(format!("{kl:.2}"));
+            }
+            apply_length_style(sheet.get_style_mut((8, row)));
+
+            // Col I: ST (floor count)
+            sheet.get_cell_mut((9, row)).set_value_number(st as f64);
+            apply_count_style(sheet.get_style_mut((9, row)));
+
+            // Col J: TỔNG KL = KL 1T * ST
+            let total_cell = sheet.get_cell_mut((10, row));
+            total_cell.set_formula(format!("IF(H{row}=\"\",\"\",H{row}*I{row})"));
+            if let Some(h) = floor_h {
+                let total = (h * item.count as f64 * st as f64 * 100.0).round() / 100.0;
+                total_cell.set_formula_result_default(format!("{total:.2}"));
+            }
+            apply_length_style(sheet.get_style_mut((10, row)));
+        } else {
+            sheet
+                .get_cell_mut((4, row))
+                .set_value_number((item.length_m * 100.0).round() / 100.0);
+            apply_length_style(sheet.get_style_mut((4, row)));
+        }
+    }
+
+    if is_pilaster && !rows.is_empty() {
+        sheet.set_auto_filter(format!("A1:J{}", rows.len() + 1));
     }
 
     freeze_header_row(sheet);
+    Ok(())
+}
+
+/// Writes `lintels` into the "Lanh tô" sheet and/or `pilasters` into the "Bổ trụ" sheet of
+/// `workbook`, replacing each sheet that has rows while leaving other sheets untouched.
+pub fn write_lintel_and_pilaster_sheets(
+    workbook: &Path,
+    lintels: &[LintelRow],
+    pilasters: &[LintelRow],
+) -> Result<(), String> {
+    if workbook.extension().is_none() {
+        return Err(format!(
+            "đường dẫn workbook không có phần mở rộng: {}",
+            workbook.display()
+        ));
+    }
+    if lintels.is_empty() && pilasters.is_empty() {
+        return Err("không có dòng lanh tô hay bổ trụ nào để xuất".into());
+    }
+    let mut book = if workbook.exists() {
+        umya_spreadsheet::reader::xlsx::read(workbook)
+            .map_err(|e| format!("không đọc được workbook {}: {e}", workbook.display()))?
+    } else {
+        umya_spreadsheet::new_file_empty_worksheet()
+    };
+
+    if !lintels.is_empty() {
+        write_named_sheet(&mut book, SHEET, lintels, false)?;
+    }
+    if !pilasters.is_empty() {
+        write_named_sheet(&mut book, PILASTER_SHEET, pilasters, true)?;
+    }
 
     umya_spreadsheet::writer::xlsx::write(&book, workbook).map_err(|e| {
         let msg = e.to_string();
@@ -170,6 +299,12 @@ pub fn write_lintel_sheet(workbook: &Path, rows: &[LintelRow]) -> Result<(), Str
             format!("không ghi được workbook {}: {msg}", workbook.display())
         }
     })
+}
+
+/// Writes `rows` (`TẦNG | KH | KT | KL 1T (m)`) into the "Lanh tô" sheet of `workbook`,
+/// replacing it when it already exists. Other sheets of the workbook are left untouched.
+pub fn write_lintel_sheet(workbook: &Path, rows: &[LintelRow]) -> Result<(), String> {
+    write_lintel_and_pilaster_sheets(workbook, rows, &[])
 }
 
 #[cfg(test)]
@@ -209,6 +344,29 @@ mod tests {
             kh: kh.to_string(),
             kt: kt.to_string(),
             length_m,
+            count: 1,
+            floor_count: 1,
+            floor_height_m: None,
+        }
+    }
+
+    fn pilaster_row(
+        floor: &str,
+        kh: &str,
+        kt: &str,
+        count: u64,
+        floor_count: u32,
+        length_m: f64,
+        floor_height_m: Option<f64>,
+    ) -> LintelRow {
+        LintelRow {
+            floor: floor.to_string(),
+            kh: kh.to_string(),
+            kt: kt.to_string(),
+            length_m,
+            count,
+            floor_count,
+            floor_height_m,
         }
     }
 
@@ -405,6 +563,86 @@ mod tests {
             .expect("header row is frozen");
         assert_eq!(*pane.get_vertical_split(), 1.0);
         assert!(matches!(pane.get_state(), PaneStateValues::Frozen));
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn writes_both_lintel_and_pilaster_sheets_with_matching_format() {
+        let path = temp_path("both");
+        let _ = std::fs::remove_file(&path);
+
+        let lintels = vec![row("T2", "TNN200", "LT200x180", 12.5)];
+        let pilasters = vec![
+            pilaster_row("T3-4", "TNN200", "BT200x200", 14, 2, 56.0, Some(3.1)),
+            pilaster_row("T2", "TNT100", "BT100x200", 8, 1, 32.0, None),
+        ];
+        write_lintel_and_pilaster_sheets(&path, &lintels, &pilasters).expect("write both ok");
+
+        let mut read = open_workbook::<Xlsx<_>, _>(&path).expect("open ok");
+        assert_eq!(read.sheet_names(), ["Lanh tô", "Bổ trụ"]);
+
+        let lintel = read.worksheet_range("Lanh tô").unwrap();
+        assert_eq!(lintel.width(), 4);
+
+        let pilaster = read.worksheet_range("Bổ trụ").unwrap();
+        assert_eq!(pilaster.width(), 10);
+        assert_eq!(text(&pilaster, 0, 0), "TẦNG");
+        assert_eq!(text(&pilaster, 0, 1), "KH");
+        assert_eq!(text(&pilaster, 0, 2), "KT");
+        assert_eq!(text(&pilaster, 0, 3), "CAO TẦNG\n(m)");
+        assert_eq!(text(&pilaster, 0, 4), "GIAO DẦM/SÀN\n(m)");
+        assert_eq!(text(&pilaster, 0, 5), "CHIỀU CAO\nBT (m)");
+        assert_eq!(text(&pilaster, 0, 6), "SL");
+        assert_eq!(text(&pilaster, 0, 7), "KL 1T\n(m)");
+        assert_eq!(text(&pilaster, 0, 8), "ST");
+        assert_eq!(text(&pilaster, 0, 9), "TỔNG KL\n(m)");
+
+        // Row 1 (T3-4, ST=2, SL=14, CAO TANG=3.10): cached formula results match 3.10 / 43.40 / 86.80
+        assert_eq!(text(&pilaster, 1, 0), "T3-4");
+        assert_eq!(text(&pilaster, 1, 1), "TNN200");
+        assert_eq!(text(&pilaster, 1, 2), "BT200x200");
+        assert_eq!(number(&pilaster, 1, 3), 3.1);
+        assert_eq!(text(&pilaster, 1, 4), "");
+        assert_eq!(number(&pilaster, 1, 6), 14.0);
+        assert_eq!(number(&pilaster, 1, 8), 2.0);
+        // Row 2 (T2, unscanned floor height): D3 & E3 are blank, G3=8, I3=1
+        assert_eq!(text(&pilaster, 2, 0), "T2");
+        assert_eq!(text(&pilaster, 2, 1), "TNT100");
+        assert_eq!(text(&pilaster, 2, 2), "BT100x200");
+        assert_eq!(text(&pilaster, 2, 3), "");
+        assert_eq!(text(&pilaster, 2, 4), "");
+        assert_eq!(number(&pilaster, 2, 6), 8.0);
+        assert_eq!(number(&pilaster, 2, 8), 1.0);
+
+        let book = umya_spreadsheet::reader::xlsx::read(&path).expect("umya read ok");
+        let sheet = book.get_sheet_by_name(PILASTER_SHEET).expect("has Bổ trụ sheet");
+        assert_eq!(*sheet.get_row_dimension(&1).unwrap().get_height(), HEADER_HEIGHT_PT);
+        assert_eq!(sheet.get_style("A1").get_background_color().unwrap().get_argb(), HEADER_BG);
+        assert_eq!(sheet.get_style("E1").get_background_color().unwrap().get_argb(), HEADER_BG);
+        assert_eq!(sheet.get_style("J1").get_background_color().unwrap().get_argb(), HEADER_BG);
+        assert_eq!(sheet.get_cell("F2").unwrap().get_formula(), "IF(D2=\"\",\"\",D2-E2)");
+        assert_eq!(sheet.get_cell("H2").unwrap().get_formula(), "IF(F2=\"\",\"\",F2*G2)");
+        assert_eq!(sheet.get_cell("J2").unwrap().get_formula(), "IF(H2=\"\",\"\",H2*I2)");
+        assert_eq!(sheet.get_cell("F3").unwrap().get_formula(), "IF(D3=\"\",\"\",D3-E3)");
+        assert_eq!(sheet.get_cell("H3").unwrap().get_formula(), "IF(F3=\"\",\"\",F3*G3)");
+        assert_eq!(sheet.get_cell("J3").unwrap().get_formula(), "IF(H3=\"\",\"\",H3*I3)");
+        assert!(sheet.get_auto_filter().is_some());
+        assert_eq!(
+            sheet.get_style("G2").get_number_format().unwrap().get_format_code(),
+            NumberingFormat::FORMAT_NUMBER
+        );
+        assert_eq!(
+            sheet.get_style("I2").get_number_format().unwrap().get_format_code(),
+            NumberingFormat::FORMAT_NUMBER
+        );
+        for coord in ["D2", "E2", "F2", "H2", "J2", "D3", "E3"] {
+            assert_eq!(
+                sheet.get_style(coord).get_number_format().unwrap().get_format_code(),
+                NumberingFormat::FORMAT_NUMBER_00,
+                "cell {coord}"
+            );
+        }
 
         let _ = std::fs::remove_file(&path);
     }

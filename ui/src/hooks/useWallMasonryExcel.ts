@@ -35,6 +35,7 @@ export interface WallMasonryExcel {
   clearDoors: () => void;
   resumeFromExcel: () => Promise<void>;
   clearResume: () => void;
+  resetAll: () => void;
 }
 
 function defaultRangeFor(pageCount: number): [number, number] {
@@ -225,6 +226,24 @@ export function useWallMasonryExcel(
     setResumeError(null);
   }, []);
 
+  const resetAll = useCallback(() => {
+    requestRef.current += 1;
+    manualPdfRef.current = false;
+    setLoadingDoors(false);
+    setExportingDoors(false);
+    setResuming(false);
+    setDoorData(null);
+    setDoorExportOutput(null);
+    setDoorError(null);
+    setWorkbookPath(null);
+    setWorkbookName(null);
+    setResumeStep(null);
+    setResumeError(null);
+    const fallbackPdf = activePdf ?? openPdfs[0] ?? null;
+    setDoorPdf(fallbackPdf);
+    setDoorRange(fallbackPdf ? defaultRangeFor(fallbackPdf.pageCount) : [1, 1]);
+  }, [activePdf, openPdfs]);
+
   return {
     doorPdf,
     doorRange,
@@ -247,5 +266,6 @@ export function useWallMasonryExcel(
     clearDoors,
     resumeFromExcel,
     clearResume,
+    resetAll,
   };
 }
