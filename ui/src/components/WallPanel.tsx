@@ -7,6 +7,7 @@ import {
   Ruler,
 } from "lucide-react";
 import type { ExportDoorsResult, WallMeasureResult } from "../types";
+import { PageRangeInput } from "./PageRangeInput";
 import { QSheetSpinner } from "./QSheetLoader";
 
 interface WallPanelProps {
@@ -54,32 +55,12 @@ export function WallPanel({
           </h2>
         </div>
 
-        <div className="flex items-center gap-2 mb-3">
-          <label className="text-xs text-slate-500 dark:text-slate-400">Từ trang</label>
-          <input
-            type="number"
-            min={1}
-            max={Math.max(1, pageCount)}
-            value={doorRange[0]}
-            onChange={(e) => {
-              const v = Math.max(1, Math.min(Math.max(1, pageCount), Number(e.target.value) || 1));
-              onChangeDoorRange([v, Math.max(v, doorRange[1])]);
-            }}
-            className="w-16 h-8 px-2 text-center font-mono tabular-nums text-xs rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
-          />
-          <label className="text-xs text-slate-500 dark:text-slate-400">đến</label>
-          <input
-            type="number"
-            min={1}
-            max={Math.max(1, pageCount)}
-            value={doorRange[1]}
-            onChange={(e) => {
-              const v = Math.max(1, Math.min(Math.max(1, pageCount), Number(e.target.value) || 1));
-              onChangeDoorRange([Math.min(v, doorRange[0]), v]);
-            }}
-            className="w-16 h-8 px-2 text-center font-mono tabular-nums text-xs rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
-          />
-        </div>
+        <PageRangeInput
+          range={doorRange}
+          pageCount={pageCount}
+          onChange={onChangeDoorRange}
+          className="mb-3"
+        />
 
         <button
           type="button"

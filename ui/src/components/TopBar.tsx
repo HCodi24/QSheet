@@ -6,6 +6,7 @@ import {
   FileText,
   Maximize2,
   Pentagon,
+  Save,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
@@ -26,6 +27,7 @@ interface TopBarProps {
   onZoomOut: () => void;
   onFitView: () => void;
   onToggleRegion: () => void;
+  onSave: () => void;
 }
 
 const FOCUS_RING =
@@ -49,9 +51,25 @@ export function TopBar({
   onZoomOut,
   onFitView,
   onToggleRegion,
+  onSave,
 }: TopBarProps) {
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
+  const [pageDraft, setPageDraft] = useState(String(pageIndex + 1));
   const fileMenuRef = useRef<HTMLDivElement>(null);
+  const docPath = doc.kind === "pdf" ? doc.info.path : null;
+
+  useEffect(() => {
+    setPageDraft(String(pageIndex + 1));
+  }, [pageIndex, docPath]);
+
+  function commitPage() {
+    const n = Number.parseInt(pageDraft, 10);
+    if (Number.isFinite(n) && n >= 1 && n <= pageCount) {
+      if (n - 1 !== pageIndex) onChangePage(n - 1);
+    } else {
+      setPageDraft(String(pageIndex + 1));
+    }
+  }
 
   useEffect(() => {
     if (!fileMenuOpen) return;
@@ -147,9 +165,35 @@ export function TopBar({
                 <Compass className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" strokeWidth={1.5} />
                 Mở DWG
               </button>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={doc.kind === "none"}
+                onClick={() => {
+                  setFileMenuOpen(false);
+                  onSave();
+                }}
+                className={`w-full h-8 flex items-center gap-2 px-2 rounded text-[13px] font-normal text-slate-700 dark:text-slate-200 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-slate-100 cursor-pointer disabled:opacity-40 disabled:cursor-default text-left ${MOTION_COLORS} ${FOCUS_RING}`}
+              >
+                <Save className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" strokeWidth={1.5} />
+                Lưu
+                <span className="ml-auto text-[11px] font-mono text-slate-400 dark:text-slate-500">Ctrl+S</span>
+              </button>
             </div>
           )}
         </div>
+
+        {doc.kind !== "none" && (
+          <button
+            type="button"
+            onClick={onSave}
+            className={`pointer-events-auto shrink-0 ${TRACK_ICON_BTN}`}
+            aria-label="Lưu"
+            title="Lưu (Ctrl+S) · Lưu thành (Ctrl+Shift+S)"
+          >
+            <Save className="w-4 h-4" strokeWidth={1.5} />
+          </button>
+        )}
 
         {activeName && (
           <div
@@ -184,16 +228,18 @@ export function TopBar({
             </button>
             <div className="flex items-center gap-1 px-1 text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300">
               <input
-                type="number"
-                min={1}
-                max={pageCount}
-                value={pageIndex + 1}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                value={pageDraft}
                 aria-label="Số trang hiện tại"
                 onChange={(e) => {
-                  const n = Number(e.target.value);
-                  if (Number.isFinite(n) && n >= 1 && n <= pageCount) {
-                    onChangePage(n - 1);
-                  }
+                  const digits = e.target.value.replace(/\D/g, "");
+                  setPageDraft(digits);
+                }}
+                onBlur={commitPage}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") e.currentTarget.blur();
                 }}
                 className={`w-9 h-5 text-center bg-white dark:bg-slate-900 ring-1 ring-inset ring-slate-900/[0.08] dark:ring-white/[0.1] rounded text-xs font-medium text-slate-900 dark:text-slate-100 ${FOCUS_RING}`}
               />

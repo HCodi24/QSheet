@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { exportPaintedDwg, paintDwgWalls, pickDwgSymbol } from "../api";
+import { exportPaintedDwg, paintDwgWalls, pickDwgSymbol, saveFileCopy } from "../api";
 import type { ActiveDoc, PaintedWalls, PaintSymbol, Spot } from "../types";
 
 interface Result extends PaintedWalls {
@@ -15,10 +15,12 @@ const rgb = (hex: string): [number, number, number] => [
 ];
 
 /** Wall colouring: the symbols and colours chosen, and what is painted on each drawing. */
-export function usePaint(doc: ActiveDoc, region: Spot[]) {
+export function usePaint(doc: ActiveDoc, region: Spot[], reload: (path: string) => Promise<void>) {
   const [symbols, setSymbols] = useState<PaintSymbol[]>([]);
   const [colours, setColours] = useState<Record<number, string>>({ 100: "#e11d48", 200: "#7c3aed" });
   const [results, setResults] = useState<Record<string, Result>>({});
+  // Where each drawing was last saved, so "Lưu" goes there without asking again.
+  const [savedTo, setSavedTo] = useState<Record<string, string>>({});
   const [picking, setPicking] = useState(false);
   const [visible, setVisible] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -30,6 +32,12 @@ export function usePaint(doc: ActiveDoc, region: Spot[]) {
     setPicking(false);
     setMessage(null);
   }, [path]);
+
+  useEffect(() => {
+    if (!message) return;
+    const timer = window.setTimeout(() => setMessage(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [message]);
 
   useEffect(() => {
     if (!picking) return;
@@ -92,15 +100,36 @@ export function usePaint(doc: ActiveDoc, region: Spot[]) {
     clear: () => {
       if (path) setResults(({ [path]: _, ...rest }) => rest);
     },
-    save: () =>
-      run(async () => {
-        if (!path || !result) return;
-        const saved = await exportPaintedDwg(path, result.polygon, result.symbols, [
-          rgb(colours[100]),
-          rgb(colours[200]),
-        ]);
-        if (saved) setMessage(`Đã lưu ${saved.walls} mảng tường vào ${saved.output}`);
-      }),
+    /** "Lưu" for whatever is open: the colouring if there is any, else a copy of the file. */
+    save: (asNew = false) => {
+      if (busy || doc.kind === "none") return;
+      return run(async () => {
+        const file = doc.kind === "dwg" ? doc.data.path : doc.info.path;
+        if (!path || !result?.walls.length) {
+          const changedElsewhere = savedTo[file] || (doc.kind === "dwg" && doc.data.painted?.length);
+          // Copying the source over an earlier save would throw away what was saved there.
+          if (!asNew && changedElsewhere) return setMessage("Không có thay đổi mới để lưu.");
+          const output = await saveFileCopy(file);
+          if (!output) return;
+          setSavedTo((all) => ({ ...all, [file]: output }));
+          return setMessage(`Đã lưu vào ${output}`);
+        }
+        // A painted drawing is saved over itself; an original only ever into another file.
+        const painted = doc.kind === "dwg" && !!doc.data.painted?.length;
+        const target = asNew ? undefined : painted ? path : savedTo[path];
+        const saved = await exportPaintedDwg(
+          path,
+          result.polygon,
+          result.symbols,
+          [rgb(colours[100]), rgb(colours[200])],
+          target
+        );
+        if (!saved) return;
+        setSavedTo((all) => ({ ...all, [path]: saved.output }));
+        await reload(saved.output);
+        setMessage(`Đã lưu ${saved.walls} mảng tường vào ${saved.output}`);
+      });
+    },
   };
 }
 

@@ -9,6 +9,7 @@ import { BeamPanel } from "./components/BeamPanel";
 import { DocumentTabBar } from "./components/DocumentTabBar";
 import { DrawingCanvas } from "./components/DrawingCanvas";
 import { DwgLayerPanel } from "./components/DwgLayerPanel";
+import { ExcelPanel } from "./components/ExcelPanel";
 import { InspectorDock, InspectorDragPill } from "./components/InspectorDock";
 import { LeftSidebar, type SidebarTab } from "./components/LeftSidebar";
 import { PaintPanel } from "./components/paint";
@@ -22,8 +23,11 @@ import {
   useDocumentTabs,
 } from "./hooks/document-tabs";
 import { useInspectorLayout } from "./hooks/useInspectorLayout";
+import { useLintelScan } from "./hooks/useLintelScan";
 import { usePaint } from "./hooks/usePaint";
-import type { ActiveDoc, RegionShape, Spot } from "./types";
+import { useWallMasonryExcel } from "./hooks/useWallMasonryExcel";
+import { addXrefFolder } from "./api";
+import type { ActiveDoc, PdfInfo, RegionShape, Spot } from "./types";
 
 const EMPTY_DOC: ActiveDoc = { kind: "none" };
 const EMPTY_PAN = { x: 0, y: 0 };
@@ -40,6 +44,7 @@ export default function App() {
   const [pdfLongSide, setPdfLongSide] = useState(2400);
   const [dwgFull, setDwgFull] = useState(false);
   const [paintShape, setPaintShape] = useState<RegionShape>("polygon");
+  const [lintelShape, setLintelShape] = useState<RegionShape>("rect");
 
   const workspaceRef = useRef<HTMLDivElement>(null);
   const updater = useAppUpdater(isNative);
@@ -47,7 +52,7 @@ export default function App() {
 
   const handleDocKindActivated = useCallback((kind: "pdf" | "dwg") => {
     setTab((prev) => {
-      if (prev === "paint") return prev;
+      if (prev === "paint" || prev === "excel") return prev;
       if (kind === "dwg") return "dwg";
       return prev === "dwg" ? "beam" : prev;
     });
@@ -132,7 +137,42 @@ export default function App() {
 
   const hasPdf = doc.kind === "pdf";
   const pageCount = hasPdf ? doc.info.pageCount : 0;
-  const paint = usePaint(doc, regionClosed ? regionPoints : EMPTY_POINTS);
+  // Drawings that refer to others which are not beside them show as bare linework.
+  const [xrefDismissed, setXrefDismissed] = useState<string[]>([]);
+  const [xrefBusy, setXrefBusy] = useState(false);
+  const missingXrefs = doc.kind === "dwg" && !xrefDismissed.includes(doc.data.path) ? doc.data.missing : [];
+  const chooseXrefFolder = async () => {
+    if (doc.kind !== "dwg") return;
+    setXrefBusy(true);
+    try {
+      if (await addXrefFolder()) await docs.reloadDwg(doc.data.path);
+    } finally {
+      setXrefBusy(false);
+    }
+  };
+
+  const paint = usePaint(doc, regionClosed ? regionPoints : EMPTY_POINTS, docs.reloadDwg);
+  const openPdfs = useMemo<PdfInfo[]>(
+    () =>
+      docs.tabs.flatMap((t) => (t.doc.kind === "pdf" ? [t.doc.info] : [])),
+    [docs.tabs]
+  );
+  const activePdf = doc.kind === "pdf" ? doc.info : null;
+  const wallMasonry = useWallMasonryExcel(openPdfs, activePdf);
+  const lintelRegion =
+    active?.regionTarget === "lintel" && regionClosed ? regionPoints : EMPTY_POINTS;
+  const lintel = useLintelScan(doc, lintelRegion, wallMasonry.workbookPath);
+
+  // Ctrl+S saves the open file, Ctrl+Shift+S under another name. The webview's own "save page" never helps.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== "s") return;
+      e.preventDefault();
+      if (!settingsOpen && !e.repeat) paint.save(e.shiftKey);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
 
   return (
     <div className="h-screen w-screen flex flex-col bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 overflow-hidden">
@@ -145,6 +185,7 @@ export default function App() {
         loading={loadingDoc}
         onOpenPdf={handleOpenPdf}
         onOpenDwg={handleOpenDwg}
+        onSave={() => paint.save()}
         onChangePage={docs.changePage}
         onZoomIn={() => docs.setZoom((z) => z * 1.25)}
         onZoomOut={() => docs.setZoom((z) => Math.max(1e-4, z / 1.25))}
@@ -157,6 +198,43 @@ export default function App() {
           }
         }}
       />
+
+      {missingXrefs.length > 0 && doc.kind === "dwg" && (
+        <div
+          role="status"
+          className="fixed top-12 left-1/2 -translate-x-1/2 z-40 max-w-[80vw] flex items-center gap-3 px-3 py-2 rounded-lg bg-amber-50 text-amber-900 dark:bg-amber-950 dark:text-amber-100 border border-amber-300/60 dark:border-amber-700/60 text-xs shadow-lg"
+        >
+          <span title={missingXrefs.join(", ")}>
+            Thiếu {missingXrefs.length} bản vẽ tham chiếu (xref) nên chưa thấy nền kiến trúc.
+          </span>
+          <button
+            type="button"
+            disabled={xrefBusy}
+            onClick={chooseXrefFolder}
+            className="shrink-0 h-7 px-2.5 rounded-md bg-[#1E3A8A] text-white font-medium cursor-pointer disabled:opacity-60"
+          >
+            {xrefBusy ? "Đang đọc lại…" : "Chọn thư mục xref…"}
+          </button>
+          <button
+            type="button"
+            aria-label="Ẩn thông báo"
+            onClick={() => setXrefDismissed((all) => [...all, doc.data.path])}
+            className="shrink-0 cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* The paint panel shows its own messages; elsewhere they appear here. */}
+      {paint.message && tab !== "paint" && (
+        <div
+          role="status"
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 max-w-[80vw] px-3 py-2 rounded-lg bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 text-xs break-all shadow-lg"
+        >
+          {paint.message}
+        </div>
+      )}
 
       <main className="relative z-0 flex-1 flex min-h-0 overflow-hidden">
         {/* Left Activity Rail */}
@@ -205,9 +283,19 @@ export default function App() {
               zoom={zoom}
               pan={pan}
               drawingRegion={drawingRegion}
-              rectRegion={active?.regionTarget === "paint" && paintShape === "rect"}
-              picking={tab === "paint" && paint.picking}
-              onPickPoint={paint.pickAt}
+              rectRegion={
+                (active?.regionTarget === "paint" && paintShape === "rect") ||
+                (active?.regionTarget === "lintel" && lintelShape === "rect")
+              }
+              picking={
+                (tab === "paint" && paint.picking) ||
+                (tab === "excel" && lintel.pickingGroupId !== null)
+              }
+              onPickPoint={
+                tab === "excel" && lintel.pickingGroupId !== null
+                  ? lintel.pickAt
+                  : paint.pickAt
+              }
               painted={paint.visible ? paint.result : null}
               paintColours={paint.colours}
               regionPoints={regionPoints}
@@ -321,6 +409,25 @@ export default function App() {
                 }}
                 onCancelRegion={docs.cancelRegion}
                 onClearRegion={docs.clearRegion}
+              />
+            )}
+
+            {tab === "excel" && (
+              <ExcelPanel
+                openPdfs={openPdfs}
+                wallMasonry={wallMasonry}
+                dwgName={doc.kind === "dwg" ? doc.data.name : null}
+                hasDwg={doc.kind === "dwg"}
+                lintelScan={lintel}
+                lintelShape={lintelShape}
+                selectingLintel={drawingRegion && active?.regionTarget === "lintel"}
+                onSelectLintelRegion={(shape) => {
+                  setLintelShape(shape);
+                  lintel.arm();
+                  docs.startRegion("lintel");
+                }}
+                onLintelShapeChange={setLintelShape}
+                onCancelRegion={docs.cancelRegion}
               />
             )}
           </InspectorDock>

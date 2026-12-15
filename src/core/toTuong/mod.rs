@@ -5,6 +5,7 @@ pub mod export;
 mod openings;
 
 use crate::core::dwg::{self, Drawing, HatchArea};
+use std::collections::VecDeque;
 
 type Edge = [[f32; 2]; 2];
 
@@ -13,6 +14,30 @@ type Edge = [[f32; 2]; 2];
 pub struct Symbol {
     pub layer: String,
     pub pattern: String,
+}
+
+/// A user-defined wall code group (e.g. `TNN`, `TNT`, `TVS`) and the hatch symbols marking it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WallCodeGroup {
+    pub code: String,
+    pub symbols: Vec<Symbol>,
+}
+
+/// One detected wall strip or opening with its resolved wall code prefix (e.g. `TNN`) and thickness.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TaggedWall {
+    pub code: String,
+    pub width: u32,
+    pub opening: bool,
+    pub quads: Vec<[[f32; 2]; 4]>,
+}
+
+/// Result of scanning walls for lintel matching: tagged wall strips/openings plus slim non-wall
+/// hatches (columns / concrete shear walls) that block line-of-sight across spans without walls.
+#[derive(Clone, Debug)]
+pub struct WallScan {
+    pub walls: Vec<TaggedWall>,
+    pub columns: Vec<Vec<Edge>>,
 }
 
 /// The part of one connected piece of a wall hatch that has one width.
@@ -137,7 +162,7 @@ fn is_slim(edges: &[Edge]) -> bool {
     f32::abs(area) <= 500.0 * outline
 }
 
-fn width_class(thickness: f32) -> Option<u32> {
+pub fn width_class(thickness: f32) -> Option<u32> {
     match thickness {
         t if (70.0..=150.0).contains(&t) => Some(100),
         t if (170.0..=260.0).contains(&t) => Some(200),
@@ -375,6 +400,487 @@ pub fn paint(drawing: &Drawing, region: &[[f32; 2]], symbols: &[Symbol]) -> Pain
     painted
 }
 
+#[derive(Clone, Debug, PartialEq)]
+enum WallTag {
+    Single(String),
+    Shared { outer: String, inner: String },
+}
+
+fn pick_outer_inner(codes: &[String]) -> (String, String) {
+    if let Some(outer_idx) = codes
+        .iter()
+        .position(|c| c.trim().to_ascii_uppercase().starts_with("TNN"))
+    {
+        let outer = codes[outer_idx].clone();
+        let inner = codes
+            .iter()
+            .enumerate()
+            .find(|(i, _)| *i != outer_idx)
+            .map(|(_, c)| c.clone())
+            .unwrap_or_else(|| outer.clone());
+        return (outer, inner);
+    }
+    (codes[0].clone(), codes[1].clone())
+}
+
+fn tag_for_symbol(sym: &Symbol, groups: &[(String, Vec<Symbol>)]) -> Option<WallTag> {
+    let mut matched: Vec<String> = Vec::new();
+    for (code, syms) in groups {
+        if syms.contains(sym) && !matched.iter().any(|c| c == code) {
+            matched.push(code.clone());
+        }
+    }
+    match matched.len() {
+        0 => None,
+        1 => Some(WallTag::Single(matched.into_iter().next().unwrap())),
+        _ => {
+            let (outer, inner) = pick_outer_inner(&matched);
+            Some(WallTag::Shared { outer, inner })
+        }
+    }
+}
+
+fn point_to_segment_dist_sq(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len_sq = dx * dx + dy * dy;
+    if len_sq < 1e-6 {
+        let (ex, ey) = (p[0] - a[0], p[1] - a[1]);
+        return ex * ex + ey * ey;
+    }
+    let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len_sq).clamp(0.0, 1.0);
+    let (qx, qy) = (a[0] + dx * t, a[1] + dy * t);
+    let (ex, ey) = (p[0] - qx, p[1] - qy);
+    ex * ex + ey * ey
+}
+
+fn tag_for_opening(quad: &[[f32; 2]; 4], coloured: &[(Vec<Edge>, WallTag)]) -> Option<WallTag> {
+    if coloured.is_empty() {
+        return None;
+    }
+    // `openings::Gap::quad` lays out [at(0,0), at(t,0), at(t,l), at(0,l)],
+    // so [0]-[1] is the start jamb and [2]-[3] is the far jamb.
+    let end0 = [(quad[0][0] + quad[1][0]) * 0.5, (quad[0][1] + quad[1][1]) * 0.5];
+    let end1 = [(quad[2][0] + quad[3][0]) * 0.5, (quad[2][1] + quad[3][1]) * 0.5];
+    let (dx, dy) = (end1[0] - end0[0], end1[1] - end0[1]);
+    let len = dx.hypot(dy).max(1.0);
+    let ahead = [dx / len, dy / len];
+    let probes = [
+        [end0[0] - ahead[0] * 15.0, end0[1] - ahead[1] * 15.0],
+        [end1[0] + ahead[0] * 15.0, end1[1] + ahead[1] * 15.0],
+    ];
+
+    let mut hits: Vec<&WallTag> = Vec::new();
+    for probe in probes {
+        if let Some((_, tag)) = coloured.iter().find(|(area, _)| dwg::inside(probe, area)) {
+            hits.push(tag);
+        }
+    }
+    if hits.is_empty() {
+        let mid = [(end0[0] + end1[0]) * 0.5, (end0[1] + end1[1]) * 0.5];
+        if let Some((_, tag)) = coloured.iter().min_by(|(a, _), (b, _)| {
+            let da = a
+                .iter()
+                .map(|&[p, q]| point_to_segment_dist_sq(mid, p, q))
+                .fold(f32::MAX, f32::min);
+            let db = b
+                .iter()
+                .map(|&[p, q]| point_to_segment_dist_sq(mid, p, q))
+                .fold(f32::MAX, f32::min);
+            da.total_cmp(&db)
+        }) {
+            hits.push(tag);
+        }
+    }
+    if let Some(shared) = hits.iter().find(|t| matches!(t, WallTag::Shared { .. })) {
+        return Some((*shared).clone());
+    }
+    if let Some(ext) = hits.iter().find(|t| {
+        matches!(t, WallTag::Single(c) if c.trim().to_ascii_uppercase().starts_with("TNN"))
+    }) {
+        return Some((*ext).clone());
+    }
+    hits.first().map(|t| (*t).clone())
+}
+
+/// 2D occupancy + exterior-air BFS grid built from walls, openings and columns so shared-hatch
+/// wall strips can be split into exterior (`TNN`) vs interior (`TNT`).
+struct ExteriorGrid {
+    origin: [f32; 2],
+    step: f32,
+    cols: usize,
+    rows: usize,
+    barrier: Vec<bool>,
+    outside: Vec<bool>,
+}
+
+impl ExteriorGrid {
+    fn build(walls: &[Wall], others: &[Vec<Edge>]) -> Option<Self> {
+        let [mut min_x, mut min_y, mut max_x, mut max_y] =
+            [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        for wall in walls {
+            for quad in &wall.quads {
+                for &[x, y] in quad {
+                    min_x = min_x.min(x);
+                    min_y = min_y.min(y);
+                    max_x = max_x.max(x);
+                    max_y = max_y.max(y);
+                }
+            }
+        }
+        if !min_x.is_finite() || max_x <= min_x || max_y <= min_y {
+            return None;
+        }
+        let span = (max_x - min_x).max(max_y - min_y);
+        let step = (span / 600.0).clamp(40.0, 100.0);
+        let margin = step * 3.0;
+        let origin = [min_x - margin, min_y - margin];
+        let cols = (((max_x - min_x) + margin * 2.0) / step).ceil() as usize + 2;
+        let rows = (((max_y - min_y) + margin * 2.0) / step).ceil() as usize + 2;
+        if cols * rows > 1_000_000 {
+            return None;
+        }
+
+        let mut grid = Self {
+            origin,
+            step,
+            cols,
+            rows,
+            barrier: vec![false; cols * rows],
+            outside: vec![false; cols * rows],
+        };
+
+        for wall in walls {
+            for quad in &wall.quads {
+                grid.rasterize_quad(quad);
+            }
+        }
+        // Rasterize slim columns / concrete shear walls overlapping the floor-plan bounding box
+        // so exterior air does not leak through structural columns into indoor rooms.
+        let pad = 500.0;
+        for area in others {
+            let [l, b, r, t] = area.iter().flatten().fold(
+                [f32::MAX, f32::MAX, f32::MIN, f32::MIN],
+                |[l, b, r, t], &[x, y]| [l.min(x), b.min(y), r.max(x), t.max(y)],
+            );
+            if r < min_x - pad || l > max_x + pad || t < min_y - pad || b > max_y + pad {
+                continue;
+            }
+            grid.rasterize_area(area);
+        }
+
+        grid.flood_outside();
+        Some(grid)
+    }
+
+    fn cell_of(&self, p: [f32; 2]) -> Option<(usize, usize)> {
+        let cx = ((p[0] - self.origin[0]) / self.step).floor() as isize;
+        let cy = ((p[1] - self.origin[1]) / self.step).floor() as isize;
+        if cx < 0 || cy < 0 {
+            return None;
+        }
+        let (cx, cy) = (cx as usize, cy as usize);
+        (cx < self.cols && cy < self.rows).then_some((cx, cy))
+    }
+
+    fn mark(&mut self, p: [f32; 2]) {
+        if let Some((c, r)) = self.cell_of(p) {
+            self.barrier[r * self.cols + c] = true;
+        }
+    }
+
+    fn rasterize_edge(&mut self, a: [f32; 2], b: [f32; 2]) {
+        let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let steps = ((len / (self.step * 0.4)).ceil() as usize).max(1);
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32;
+            self.mark([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+        }
+    }
+
+    fn rasterize_quad(&mut self, quad: &[[f32; 2]; 4]) {
+        let edges = [0, 1, 2, 3].map(|i| [quad[i], quad[(i + 1) % 4]]);
+        for &[a, b] in &edges {
+            self.rasterize_edge(a, b);
+        }
+        let [l, b, r, t] = quad.iter().fold(
+            [f32::MAX, f32::MAX, f32::MIN, f32::MIN],
+            |[l, b, r, t], &[x, y]| [l.min(x), b.min(y), r.max(x), t.max(y)],
+        );
+        let c0 = (((l - self.origin[0]) / self.step).floor().max(0.0) as usize).min(self.cols - 1);
+        let c1 = (((r - self.origin[0]) / self.step).ceil().max(0.0) as usize).min(self.cols - 1);
+        let r0 = (((b - self.origin[1]) / self.step).floor().max(0.0) as usize).min(self.rows - 1);
+        let r1 = (((t - self.origin[1]) / self.step).ceil().max(0.0) as usize).min(self.rows - 1);
+        for row in r0..=r1 {
+            let y = self.origin[1] + (row as f32 + 0.5) * self.step;
+            for col in c0..=c1 {
+                let x = self.origin[0] + (col as f32 + 0.5) * self.step;
+                if dwg::inside([x, y], &edges) {
+                    self.barrier[row * self.cols + col] = true;
+                }
+            }
+        }
+    }
+
+    fn rasterize_area(&mut self, area: &[Edge]) {
+        for &[a, b] in area {
+            self.rasterize_edge(a, b);
+        }
+        let [l, b, r, t] = area.iter().flatten().fold(
+            [f32::MAX, f32::MAX, f32::MIN, f32::MIN],
+            |[l, b, r, t], &[x, y]| [l.min(x), b.min(y), r.max(x), t.max(y)],
+        );
+        let c0 = (((l - self.origin[0]) / self.step).floor().max(0.0) as usize).min(self.cols - 1);
+        let c1 = (((r - self.origin[0]) / self.step).ceil().max(0.0) as usize).min(self.cols - 1);
+        let r0 = (((b - self.origin[1]) / self.step).floor().max(0.0) as usize).min(self.rows - 1);
+        let r1 = (((t - self.origin[1]) / self.step).ceil().max(0.0) as usize).min(self.rows - 1);
+        for row in r0..=r1 {
+            let y = self.origin[1] + (row as f32 + 0.5) * self.step;
+            for col in c0..=c1 {
+                let x = self.origin[0] + (col as f32 + 0.5) * self.step;
+                if dwg::inside([x, y], area) {
+                    self.barrier[row * self.cols + col] = true;
+                }
+            }
+        }
+    }
+
+    fn flood_outside(&mut self) {
+        let mut queue = VecDeque::new();
+        for c in 0..self.cols {
+            for r in [0, self.rows - 1] {
+                let idx = r * self.cols + c;
+                if !self.barrier[idx] && !self.outside[idx] {
+                    self.outside[idx] = true;
+                    queue.push_back((c, r));
+                }
+            }
+        }
+        for r in 0..self.rows {
+            for c in [0, self.cols - 1] {
+                let idx = r * self.cols + c;
+                if !self.barrier[idx] && !self.outside[idx] {
+                    self.outside[idx] = true;
+                    queue.push_back((c, r));
+                }
+            }
+        }
+        while let Some((c, r)) = queue.pop_front() {
+            let neighbours = [
+                (c > 0).then(|| (c - 1, r)),
+                (c + 1 < self.cols).then(|| (c + 1, r)),
+                (r > 0).then(|| (c, r - 1)),
+                (r + 1 < self.rows).then(|| (c, r + 1)),
+            ];
+            for (nc, nr) in neighbours.into_iter().flatten() {
+                let idx = nr * self.cols + nc;
+                if !self.barrier[idx] && !self.outside[idx] {
+                    self.outside[idx] = true;
+                    queue.push_back((nc, nr));
+                }
+            }
+        }
+    }
+
+    /// True if at least one face of `quad` touches outdoor air.
+    fn is_quad_exterior(&self, quad: &[[f32; 2]; 4]) -> bool {
+        let cx = (quad[0][0] + quad[1][0] + quad[2][0] + quad[3][0]) * 0.25;
+        let cy = (quad[0][1] + quad[1][1] + quad[2][1] + quad[3][1]) * 0.25;
+        let edges = [0, 1, 2, 3].map(|i| [quad[i], quad[(i + 1) % 4]]);
+        let lengths = edges.map(|[a, b]| (b[0] - a[0]).hypot(b[1] - a[1]));
+        let max_len = lengths.iter().copied().fold(0.0_f32, f32::max);
+        let min_len = lengths
+            .iter()
+            .copied()
+            .filter(|&l| l > 1.0)
+            .fold(f32::MAX, f32::min);
+        let long_only = max_len > min_len * 1.25;
+
+        let d1 = self.step * 0.85;
+        let d2 = self.step * 1.35;
+
+        for (&[a, b], len) in edges.iter().zip(lengths) {
+            if len < 20.0 {
+                continue;
+            }
+            if long_only && len < max_len * 0.7 {
+                continue;
+            }
+            let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+            let mut n = [-(b[1] - a[1]) / len, (b[0] - a[0]) / len];
+            if n[0] * (mid[0] - cx) + n[1] * (mid[1] - cy) < 0.0 {
+                n = [-n[0], -n[1]];
+            }
+            for t in [0.25_f32, 0.5, 0.75] {
+                let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+                let q1 = [p[0] + n[0] * d1, p[1] + n[1] * d1];
+                match self.cell_of(q1) {
+                    None => return true,
+                    Some((c, r)) => {
+                        let idx = r * self.cols + c;
+                        if self.outside[idx] {
+                            return true;
+                        }
+                        if !self.barrier[idx] {
+                            continue;
+                        }
+                    }
+                }
+                let q2 = [p[0] + n[0] * d2, p[1] + n[1] * d2];
+                match self.cell_of(q2) {
+                    None => return true,
+                    Some((c, r)) => {
+                        if self.outside[r * self.cols + c] {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+}
+
+/// Scans walls in `region` using `toTuong`'s width/opening detection without painting or exporting,
+/// tagging each strip with its wall code (`TNN`, `TNT`, custom...). When two groups share the same
+/// hatch symbol, strips facing the building perimeter take the outer code (`TNN`) and interior
+/// strips take the inner code (`TNT`).
+pub fn scan_tagged_walls(
+    drawing: &Drawing,
+    region: &[[f32; 2]],
+    groups: &[WallCodeGroup],
+) -> Vec<TaggedWall> {
+    scan_tagged_walls_with_columns(drawing, region, groups).walls
+}
+
+/// Same as `scan_tagged_walls`, also returning slim non-wall hatches (columns / concrete walls)
+/// so lintel matching will not reach across a concrete column to grab a wall on the other side.
+pub fn scan_tagged_walls_with_columns(
+    drawing: &Drawing,
+    region: &[[f32; 2]],
+    groups: &[WallCodeGroup],
+) -> WallScan {
+    let active_groups: Vec<(String, Vec<Symbol>)> = groups
+        .iter()
+        .filter_map(|g| {
+            let code = g.code.trim().to_string();
+            (!code.is_empty() && !g.symbols.is_empty()).then_some((code, g.symbols.clone()))
+        })
+        .collect();
+    if active_groups.is_empty() || region.len() < 3 {
+        return WallScan { walls: Vec::new(), columns: Vec::new() };
+    }
+
+    let mut all_symbols: Vec<Symbol> = Vec::new();
+    for (_, syms) in &active_groups {
+        for sym in syms {
+            if !all_symbols.contains(sym) {
+                all_symbols.push(sym.clone());
+            }
+        }
+    }
+
+    let mut walls: Vec<Wall> = Vec::new();
+    let mut tags: Vec<WallTag> = Vec::new();
+    let mut coloured: Vec<(Vec<Edge>, WallTag)> = Vec::new();
+
+    for hatch in drawing.hatches.iter() {
+        let sym = symbol(drawing, hatch);
+        let Some(tag) = tag_for_symbol(&sym, &active_groups) else {
+            continue;
+        };
+        for area in pieces(hatch) {
+            let outline: Vec<dwg::Segment> = area
+                .iter()
+                .map(|&[from, to]| dwg::Segment { from, to, layer: 0, gap: 0.0 })
+                .collect();
+            let surrounds = region.first().is_some_and(|&corner| dwg::inside(corner, &area));
+            if !surrounds && dwg::within(&outline, region).next().is_none() {
+                continue;
+            }
+            let parts = split(&area).unwrap_or_else(|| {
+                thickness(&area)
+                    .and_then(width_class)
+                    .map(|width| vec![(width, dwg::fill(&area))])
+                    .unwrap_or_default()
+            });
+            if parts.is_empty() {
+                continue;
+            }
+            for (width, quads) in parts {
+                walls.push(Wall { width, opening: false, quads });
+                tags.push(tag.clone());
+            }
+            coloured.push((area, tag.clone()));
+        }
+    }
+
+    let others: Vec<Vec<Edge>> = drawing
+        .hatches
+        .iter()
+        .filter(|h| !all_symbols.contains(&symbol(drawing, h)))
+        .map(|h| edges(h).copied().collect())
+        .filter(|h: &Vec<Edge>| is_slim(h))
+        .collect();
+    let column_at = |point| others.iter().any(|h| dwg::inside(point, h));
+    let coloured_areas: Vec<Vec<Edge>> = coloured.iter().map(|(a, _)| a.clone()).collect();
+    let across = openings::openings(&coloured_areas, &others, &drawing.segments, column_at);
+    for (width, quad) in across {
+        let tag = tag_for_opening(&quad, &coloured)
+            .unwrap_or_else(|| WallTag::Single(active_groups[0].0.clone()));
+        walls.push(Wall { width, opening: true, quads: vec![quad] });
+        tags.push(tag);
+    }
+    openings::widen_jambs(&mut walls);
+
+    let needs_grid = tags.iter().any(|t| matches!(t, WallTag::Shared { .. }));
+    let grid = if needs_grid { ExteriorGrid::build(&walls, &others) } else { None };
+
+    let mut out: Vec<TaggedWall> = Vec::new();
+    for (wall, tag) in walls.into_iter().zip(tags) {
+        match tag {
+            WallTag::Single(code) => {
+                out.push(TaggedWall {
+                    code,
+                    width: wall.width,
+                    opening: wall.opening,
+                    quads: wall.quads,
+                });
+            }
+            WallTag::Shared { outer, inner } => {
+                let mut outer_quads = Vec::new();
+                let mut inner_quads = Vec::new();
+                for quad in wall.quads {
+                    let is_ext = grid
+                        .as_ref()
+                        .is_some_and(|g| g.is_quad_exterior(&quad));
+                    if is_ext {
+                        outer_quads.push(quad);
+                    } else {
+                        inner_quads.push(quad);
+                    }
+                }
+                if !outer_quads.is_empty() {
+                    out.push(TaggedWall {
+                        code: outer,
+                        width: wall.width,
+                        opening: wall.opening,
+                        quads: outer_quads,
+                    });
+                }
+                if !inner_quads.is_empty() {
+                    out.push(TaggedWall {
+                        code: inner,
+                        width: wall.width,
+                        opening: wall.opening,
+                        quads: inner_quads,
+                    });
+                }
+            }
+        }
+    }
+    WallScan { walls: out, columns: others }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -468,5 +974,77 @@ mod tests {
         let painted = paint(&drawing, &region, &[symbol]);
         assert_eq!(painted.walls.iter().map(|w| w.width).collect::<Vec<_>>(), [100, 200]);
         assert_eq!(painted.other, 1);
+    }
+
+    #[test]
+    fn shared_symbol_splits_exterior_tnn_and_interior_tnt_walls() {
+        // Closed 4000x3000 building perimeter (200mm walls) + an interior 200mm partition + an interior 100mm partition.
+        let loops = vec![
+            rectangle(0.0, 0.0, 4000.0, 200.0),      // south outer 200
+            rectangle(0.0, 2800.0, 4000.0, 200.0),   // north outer 200
+            rectangle(0.0, 200.0, 200.0, 2600.0),    // west outer 200
+            rectangle(3800.0, 200.0, 200.0, 2600.0), // east outer 200
+            rectangle(1900.0, 200.0, 200.0, 2600.0), // interior partition 200
+            rectangle(200.0, 1450.0, 1700.0, 100.0), // interior partition 100
+        ];
+        let drawing = Drawing {
+            paint: Vec::new(),
+            hatches: vec![HatchArea { layer: 0, pattern: "ANSI31".into(), loops }],
+            segments: Vec::new(),
+            labels: Vec::new(),
+            fills: Vec::new(),
+            layers: vec!["TUONG".into()],
+            bounds: [0.0; 4],
+            skipped: 0,
+            truncated: false,
+            missing: Vec::new(),
+        };
+        let sym = Symbol { layer: "TUONG".into(), pattern: "ANSI31".into() };
+        let groups = vec![
+            WallCodeGroup { code: "TNN".into(), symbols: vec![sym.clone()] },
+            WallCodeGroup { code: "TNT".into(), symbols: vec![sym] },
+        ];
+        let region = [[-500.0, -500.0], [4500.0, -500.0], [4500.0, 3500.0], [-500.0, 3500.0]];
+        let tagged = scan_tagged_walls(&drawing, &region, &groups);
+        let tnn_200 = tagged.iter().filter(|w| w.code == "TNN" && w.width == 200).count();
+        let tnt_200 = tagged.iter().filter(|w| w.code == "TNT" && w.width == 200).count();
+        let tnt_100 = tagged.iter().filter(|w| w.code == "TNT" && w.width == 100).count();
+        let tnn_100 = tagged.iter().filter(|w| w.code == "TNN" && w.width == 100).count();
+        assert_eq!(tnn_200, 4, "4 outer 200 walls should be TNN");
+        assert_eq!(tnt_200, 1, "1 interior 200 wall should be TNT");
+        assert_eq!(tnt_100, 1, "1 interior 100 wall should be TNT");
+        assert_eq!(tnn_100, 0, "no outer 100 walls");
+    }
+
+    #[test]
+    fn distinct_symbols_tag_each_wall_group_including_third_custom_code() {
+        let drawing = Drawing {
+            paint: Vec::new(),
+            hatches: vec![
+                HatchArea { layer: 0, pattern: "ANSI31".into(), loops: vec![rectangle(0.0, 0.0, 3000.0, 200.0)] },
+                HatchArea { layer: 1, pattern: "ANSI31".into(), loops: vec![rectangle(0.0, 1000.0, 3000.0, 100.0)] },
+                HatchArea { layer: 2, pattern: "SOLID".into(), loops: vec![rectangle(0.0, 2000.0, 2000.0, 100.0)] },
+            ],
+            segments: Vec::new(),
+            labels: Vec::new(),
+            fills: Vec::new(),
+            layers: vec!["W_OUT".into(), "W_IN".into(), "W_WC".into()],
+            bounds: [0.0; 4],
+            skipped: 0,
+            truncated: false,
+            missing: Vec::new(),
+        };
+        let groups = vec![
+            WallCodeGroup { code: "TNN".into(), symbols: vec![Symbol { layer: "W_OUT".into(), pattern: "ANSI31".into() }] },
+            WallCodeGroup { code: "TNT".into(), symbols: vec![Symbol { layer: "W_IN".into(), pattern: "ANSI31".into() }] },
+            WallCodeGroup { code: "TVS".into(), symbols: vec![Symbol { layer: "W_WC".into(), pattern: "SOLID".into() }] },
+        ];
+        let region = [[-500.0, -500.0], [4000.0, -500.0], [4000.0, 3000.0], [-500.0, 3000.0]];
+        let tagged = scan_tagged_walls(&drawing, &region, &groups);
+        let summary: Vec<(String, u32)> = tagged.into_iter().map(|w| (w.code, w.width)).collect();
+        assert_eq!(
+            summary,
+            vec![("TNN".into(), 200), ("TNT".into(), 100), ("TVS".into(), 100)]
+        );
     }
 }

@@ -65,8 +65,11 @@ export function PaintWallSteps({ paint, hasRegion }: { paint: Paint; hasRegion: 
             <input type="checkbox" checked={paint.visible} onChange={(e) => paint.setVisible(e.target.checked)} />
             Hiện lớp tô
           </label>
-          <button type="button" className={SOLID} disabled={busy || !result.walls.length} onClick={paint.save}>
-            Lưu ra file DWG…
+          <button type="button" className={SOLID} disabled={busy || !result.walls.length} onClick={() => paint.save()}>
+            Lưu
+          </button>
+          <button type="button" className={PLAIN} disabled={busy || !result.walls.length} onClick={() => paint.save(true)}>
+            Lưu thành…
           </button>
           <button type="button" className={PLAIN} onClick={paint.clear}>
             Xoá lớp tô

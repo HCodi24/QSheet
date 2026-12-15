@@ -1,5 +1,15 @@
 const SHORTCUTS = [
   {
+    key: "Ctrl+S",
+    title: "Lưu file đang mở",
+    desc: "DWG đã tô được lưu kèm lớp tô; bản gốc không bị ghi đè",
+  },
+  {
+    key: "Ctrl+Shift+S",
+    title: "Lưu thành file khác",
+    desc: "Chọn tên và nơi lưu mới",
+  },
+  {
     key: "Cuộn chuột",
     title: "Phóng to / thu nhỏ bản vẽ",
     desc: "Thu phóng không giới hạn theo vị trí con trỏ",

@@ -10,8 +10,51 @@ use std::rc::Rc;
 pub(super) struct Builder {
     /// Where the drawing lives: referenced drawings are looked up around it.
     pub(super) folder: PathBuf,
+    /// Folders the user named for drawings that are not beside this one.
+    pub(super) extra: Vec<PathBuf>,
+    /// Every drawing found around the file, by lower-case name; built when one is first missed.
+    pub(super) index: Option<HashMap<String, PathBuf>>,
     pub(super) loaded: HashMap<PathBuf, Option<Rc<CadDocument>>>,
     pub(super) out: Drawing,
+}
+
+/// Folders searched above the drawing's own, so that a project's sibling folders are covered.
+const LEVELS_UP: usize = 3;
+/// Deepest folder looked into, and most entries visited: a stray huge folder must not stall a read.
+const MAX_DEPTH_DOWN: usize = 8;
+const MAX_VISITED: usize = 200_000;
+
+/// The drawings under the file's folder, the folders the user named, and the folders above it, by
+/// lower-case file name. The nearest one wins when a name occurs twice.
+fn drawings_around(folder: &Path, named: &[PathBuf]) -> HashMap<String, PathBuf> {
+    let mut roots: Vec<PathBuf> = vec![folder.to_path_buf()];
+    roots.extend(named.iter().cloned());
+    roots.extend(folder.ancestors().skip(1).take(LEVELS_UP).map(Path::to_path_buf));
+    let (mut index, mut seen, mut visited) = (HashMap::new(), Vec::<PathBuf>::new(), 0);
+    for root in roots {
+        let mut stack = vec![(root, 0)];
+        while let Some((dir, depth)) = stack.pop() {
+            if seen.contains(&dir) || visited > MAX_VISITED {
+                continue;
+            }
+            seen.push(dir.clone());
+            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+            for entry in entries.flatten() {
+                visited += 1;
+                let path = entry.path();
+                if path.is_dir() {
+                    if depth < MAX_DEPTH_DOWN {
+                        stack.push((path, depth + 1));
+                    }
+                } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dwg")) {
+                    if let Some(name) = path.file_name() {
+                        index.entry(name.to_string_lossy().to_lowercase()).or_insert(path);
+                    }
+                }
+            }
+        }
+    }
+    index
 }
 
 impl Builder {
@@ -22,18 +65,15 @@ impl Builder {
         if Path::new(&name).extension().is_none() {
             name.push(".dwg");
         }
-        let up = self.folder.parent().map(Path::to_path_buf).unwrap_or_default();
-        let candidates = [
-            self.folder.join(stored),
-            self.folder.join("Xref").join(&name),
-            self.folder.join(&name),
-            up.join("Xref").join(&name),
-        ];
-        let found = candidates.into_iter().find(|c| c.is_file());
+        let wanted = name.to_string_lossy().into_owned();
+        let found = Some(self.folder.join(stored)).filter(|p| p.is_file()).or_else(|| {
+            let (folder, extra) = (&self.folder, &self.extra);
+            let index = self.index.get_or_insert_with(|| drawings_around(folder, extra));
+            index.get(&wanted.to_lowercase()).cloned()
+        });
         let Some(found) = found else {
-            let shown = name.to_string_lossy().into_owned();
-            if !self.out.missing.contains(&shown) {
-                self.out.missing.push(shown);
+            if !self.out.missing.contains(&wanted) {
+                self.out.missing.push(wanted);
             }
             return None;
         };
@@ -69,7 +109,10 @@ impl Builder {
                     // shortcut: block base points and MINSERT arrays are ignored
                     let inner = map.after(&here);
                     let path = document.block_records.get(&i.block_name).map(|b| b.xref_path.clone());
-                    match path.filter(|p| !p.is_empty()) {
+                    // A bound xref keeps its old path but carries its drawing inside the file, and
+                    // that is what is shown: the file named may be gone, or have changed since.
+                    let bound = document.entities_in_block(&i.block_name).next().is_some();
+                    match path.filter(|p| !p.is_empty() && !bound) {
                         Some(stored) => {
                             if let Some(other) = self.xref(&stored) {
                                 self.entities(&other, other.model_space_entities(), &inner, depth + 1);
@@ -86,7 +129,12 @@ impl Builder {
                 // The geometry of a dimension lives in an anonymous block drawn where it stands.
                 EntityType::Dimension(d) if depth < MAX_DEPTH => {
                     let block = &d.base().block_name;
+                    let before = self.out.labels.len();
                     self.entities(document, document.entities_in_block(block), map, depth + 1);
+                    // A missing block or one without text still has the dimension's own value.
+                    if self.out.labels.len() == before {
+                        self.dimension_label(map, layer, d);
+                    }
                 }
                 EntityType::Text(t) => {
                     self.label(map, layer, [t.insertion_point.x, t.insertion_point.y], t.height, t.rotation, &t.value)

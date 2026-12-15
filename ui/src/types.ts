@@ -46,11 +46,26 @@ export interface DoorItem {
   kind: string;
 }
 
+export interface ReadDoorsResult {
+  count: number;
+  doors: DoorItem[];
+  skipped: string[];
+}
+
 export interface ExportDoorsResult {
   output: string;
   count: number;
   doors: DoorItem[];
   skipped: string[];
+}
+
+/** What a previously exported masonry workbook holds, and which step to resume. */
+export interface MasonryProgress {
+  path: string;
+  name: string;
+  doors: ReadDoorsResult | null;
+  completedSteps: number[];
+  nextStep: number;
 }
 
 export interface WallEntry {
@@ -114,4 +129,23 @@ export interface PaintedWalls {
   other: number;
 }
 
-export type RegionTarget = "beam" | "wall" | "paint";
+export type RegionTarget = "beam" | "wall" | "paint" | "lintel";
+
+export interface WallCodeGroup {
+  id: string;
+  code: string;
+  symbols: PaintSymbol[];
+}
+
+export interface LintelTableRow {
+  floor: string;
+  kh: string;
+  kt: string;
+  kl1t: number;
+}
+
+export interface LintelScanResult {
+  rows: LintelTableRow[];
+  incomplete: string[];
+  warnings: string[];
+}

@@ -9,7 +9,7 @@ use acadrust::DwgReader;
 use entities::Builder;
 use shapes::Map;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const MAX_SEGMENTS: usize = 20_000_000;
 const MAX_DEPTH: u32 = 6;
@@ -144,11 +144,18 @@ pub fn fill(edges: &[[[f32; 2]; 2]]) -> Vec<[[f32; 2]; 4]> {
 }
 
 pub fn read(path: &Path) -> Result<Drawing, String> {
+    read_with(path, &[])
+}
+
+/// Like `read`, also looking for referenced drawings in `xref_folders`.
+pub fn read_with(path: &Path, xref_folders: &[PathBuf]) -> Result<Drawing, String> {
     let document = DwgReader::from_file(path)
         .and_then(|mut reader| reader.read())
         .map_err(|e| e.to_string())?;
     let mut builder = Builder {
         folder: path.parent().map(Path::to_path_buf).unwrap_or_default(),
+        extra: xref_folders.to_vec(),
+        index: None,
         loaded: HashMap::new(),
         out: Drawing {
             paint: Vec::new(),

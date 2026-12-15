@@ -10,6 +10,8 @@ struct AppState {
     pdf_renderer: Mutex<pdf::Renderer>,
     /// The open DWG, by path: far too large to hand to the window whole.
     drawing: Mutex<Option<(String, dwg::Drawing)>>,
+    /// Where to look for referenced drawings that are not beside the open one.
+    xref_folders: Mutex<Vec<PathBuf>>,
 }
 
 #[derive(Serialize)]
@@ -74,11 +76,29 @@ struct DoorItemDto {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct ReadDoorsDto {
+    count: usize,
+    doors: Vec<DoorItemDto>,
+    skipped: Vec<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ExportDoorsDto {
     output: String,
     count: usize,
     doors: Vec<DoorItemDto>,
     skipped: Vec<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MasonryProgressDto {
+    path: String,
+    name: String,
+    doors: Option<ReadDoorsDto>,
+    completed_steps: Vec<u8>,
+    next_step: u8,
 }
 
 #[derive(Serialize)]
@@ -140,6 +160,32 @@ struct DwgPayloadDto {
     missing: Vec<String>,
 }
 
+#[derive(Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WallCodeGroupDto {
+    code: String,
+    symbols: Vec<PaintSymbolDto>,
+}
+
+#[derive(Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LintelRowDto {
+    #[serde(default)]
+    floor: String,
+    #[serde(default)]
+    kh: String,
+    kt: String,
+    kl1t: f64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LintelScanDto {
+    rows: Vec<LintelRowDto>,
+    incomplete: Vec<String>,
+    warnings: Vec<String>,
+}
+
 fn file_name(path: &std::path::Path) -> String {
     path.file_name()
         .map(|s| s.to_string_lossy().into_owned())
@@ -185,7 +231,8 @@ fn read_dwg_file(
     state: State<'_, AppState>,
 ) -> Result<DwgPayloadDto, String> {
     let pb = PathBuf::from(&path);
-    let drawing = dwg::read(&pb)?;
+    let folders = state.xref_folders.lock().map_err(|e| e.to_string())?.clone();
+    let drawing = dwg::read_with(&pb, &folders)?;
     let total_segments = drawing.segments.len();
     let cap = max_segments.unwrap_or(120_000).min(total_segments);
     let segments = drawing.segments[..cap].iter().map(segment_dto).collect();
@@ -271,6 +318,63 @@ fn dwg_region(
     })
 }
 
+/// Scans the lintel tables and floor-plan wall matches inside `polygon`.
+#[tauri::command(async)]
+fn dwg_scan_lintels(
+    path: String,
+    polygon: Vec<[f32; 2]>,
+    wall_groups: Option<Vec<WallCodeGroupDto>>,
+    state: State<'_, AppState>,
+) -> Result<LintelScanDto, String> {
+    let groups: Vec<toTuong::WallCodeGroup> = wall_groups
+        .unwrap_or_default()
+        .into_iter()
+        .map(|g| toTuong::WallCodeGroup {
+            code: g.code,
+            symbols: g.symbols.into_iter().map(Into::into).collect(),
+        })
+        .collect();
+    with_drawing(&state, &path, |drawing| {
+        let found = thongKeTuong::lintels::scan_with_walls(drawing, &polygon, &groups);
+        LintelScanDto {
+            rows: found
+                .rows
+                .into_iter()
+                .map(|r| LintelRowDto {
+                    floor: r.floor,
+                    kh: r.kh,
+                    kt: r.kt,
+                    kl1t: (r.length_m * 100.0).round() / 100.0,
+                })
+                .collect(),
+            incomplete: found.incomplete,
+            warnings: found.warnings,
+        }
+    })
+}
+
+/// Writes the lintel rows into the "Lanh tô" sheet of `workbook`.
+#[tauri::command(async)]
+fn export_lintel_sheet(workbook: String, rows: Vec<LintelRowDto>) -> Result<String, String> {
+    if workbook.trim().is_empty() {
+        return Err("workbook path is empty".into());
+    }
+    if rows.is_empty() {
+        return Err("no lintel rows to export".into());
+    }
+    let lintel_rows: Vec<thongKeTuong::lintels::LintelRow> = rows
+        .into_iter()
+        .map(|r| thongKeTuong::lintels::LintelRow {
+            floor: r.floor,
+            kh: r.kh,
+            kt: r.kt,
+            length_m: r.kl1t,
+        })
+        .collect();
+    thongKeTuong::lintel_sheet::write_lintel_sheet(std::path::Path::new(&workbook), &lintel_rows)?;
+    Ok(workbook)
+}
+
 #[derive(Serialize, serde::Deserialize)]
 struct PaintSymbolDto {
     layer: String,
@@ -325,7 +429,47 @@ fn dwg_paint(
     })
 }
 
-/// Saves a copy of the drawing with the colouring on new layers.
+/// Whether two paths point at the same existing file.
+fn is_same_file(a: &str, b: &str) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// Refuses to copy a drawing over itself, which would leave no copy at all.
+fn check_copy_target(path: &str, output: &str) -> Result<(), String> {
+    if is_same_file(path, output) {
+        return Err("Không thể lưu đè lên chính file gốc. Hãy chọn một tên khác.".into());
+    }
+    Ok(())
+}
+
+/// Tells the reader where referenced drawings are, for the drawings opened from now on.
+#[tauri::command]
+fn set_xref_folders(folders: Vec<String>, state: State<'_, AppState>) -> Result<(), String> {
+    *state.xref_folders.lock().map_err(|e| e.to_string())? = folders.into_iter().map(PathBuf::from).collect();
+    Ok(())
+}
+
+/// "Save as" for a file with nothing of ours to write into it: a plain copy.
+#[tauri::command(async)]
+fn copy_drawing(path: String, output: String, state: State<'_, AppState>) -> Result<(), String> {
+    check_copy_target(&path, &output)?;
+    // Copied beside the target first, so a failure leaves an existing file whole.
+    let draft = format!("{output}.tmp");
+    std::fs::copy(&path, &draft)
+        .and_then(|_| std::fs::rename(&draft, &output))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&draft);
+            e.to_string()
+        })?;
+    // The target may be the drawing held for another tab: read it afresh next time.
+    *state.drawing.lock().map_err(|e| e.to_string())? = None;
+    Ok(())
+}
+
+/// Saves the drawing with the colouring on its own layers, to a copy or over a painted one.
 #[tauri::command(async)]
 fn dwg_paint_export(
     path: String,
@@ -338,6 +482,8 @@ fn dwg_paint_export(
     let symbols: Vec<toTuong::Symbol> = symbols.into_iter().map(Into::into).collect();
     let walls = with_drawing(&state, &path, |drawing| toTuong::paint(drawing, &polygon, &symbols).walls)?;
     toTuong::export::write(path.as_ref(), output.as_ref(), &walls, colours)?;
+    // The file may be the one held: read it afresh next time.
+    *state.drawing.lock().map_err(|e| e.to_string())? = None;
     Ok(walls.len())
 }
 
@@ -347,10 +493,11 @@ fn with_drawing<T>(
     path: &str,
     use_it: impl FnOnce(&dwg::Drawing) -> T,
 ) -> Result<T, String> {
+    let folders = state.xref_folders.lock().map_err(|e| e.to_string())?.clone();
     let mut held = state.drawing.lock().map_err(|e| e.to_string())?;
     let drawing = match held.take() {
         Some((open, drawing)) if open == path => drawing,
-        _ => dwg::read(std::path::Path::new(path))?,
+        _ => dwg::read_with(std::path::Path::new(path), &folders)?,
     };
     let result = use_it(&drawing);
     *held = Some((path.to_string(), drawing));
@@ -445,6 +592,28 @@ fn export_beam_excel(
     })
 }
 
+fn door_item_dto(d: thongKeTuong::doors::Door) -> DoorItemDto {
+    DoorItemDto {
+        code: d.code,
+        width: d.width,
+        height: d.height,
+        kind: format!("{:?}", d.kind),
+    }
+}
+
+#[tauri::command(async)]
+fn read_doors_pdf(path: String, first: u32, last: u32) -> Result<ReadDoorsDto, String> {
+    let pb = PathBuf::from(&path);
+    let pages: Vec<u32> = (first..=last).collect();
+    let found = thongKeTuong::doors::read(&pb, &pages)?;
+    let doors: Vec<DoorItemDto> = found.doors.into_iter().map(door_item_dto).collect();
+    Ok(ReadDoorsDto {
+        count: doors.len(),
+        doors,
+        skipped: found.skipped,
+    })
+}
+
 #[tauri::command]
 fn export_doors_excel(
     path: String,
@@ -458,21 +627,46 @@ fn export_doors_excel(
     let out_path = PathBuf::from(&output);
     thongKeTuong::doors::write(&found.doors, &out_path)
         .map_err(|e| format!("không ghi được file Excel cửa: {e}"))?;
-    let doors = found
-        .doors
-        .into_iter()
-        .map(|d| DoorItemDto {
-            code: d.code,
-            width: d.width,
-            height: d.height,
-            kind: format!("{:?}", d.kind),
-        })
-        .collect::<Vec<_>>();
+    let doors: Vec<DoorItemDto> = found.doors.into_iter().map(door_item_dto).collect();
     Ok(ExportDoorsDto {
         output,
         count: doors.len(),
         doors,
         skipped: found.skipped,
+    })
+}
+
+#[tauri::command(async)]
+fn read_masonry_progress(path: String) -> Result<MasonryProgressDto, String> {
+    let pb = PathBuf::from(&path);
+    let name = pb
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.clone());
+    let doors = thongKeTuong::doors::read_excel(&pb)?;
+    let doors = doors.map(|found| {
+        let items: Vec<DoorItemDto> = found.into_iter().map(door_item_dto).collect();
+        ReadDoorsDto {
+            count: items.len(),
+            doors: items,
+            skipped: vec![],
+        }
+    });
+    // Steps 2 (lanh tô) and 3 (tường) will be detected once those steps write their own sheets.
+    let mut completed_steps: Vec<u8> = Vec::new();
+    if doors.as_ref().is_some_and(|d| d.count > 0) {
+        completed_steps.push(1);
+    }
+    if doors.is_none() {
+        return Err("File Excel này không có sheet dữ liệu của quy trình Khối lượng tường xây (thiếu sheet \"data\" với cột KH/Rộng/Cao)".into());
+    }
+    let next_step = if completed_steps.contains(&1) { 2 } else { 1 };
+    Ok(MasonryProgressDto {
+        path,
+        name,
+        doors,
+        completed_steps,
+        next_step,
     })
 }
 
@@ -516,6 +710,7 @@ pub fn run() {
         .manage(AppState {
             pdf_renderer: Mutex::new(pdf::Renderer::default()),
             drawing: Mutex::new(None),
+            xref_folders: Mutex::new(Vec::new()),
         })
         .invoke_handler(tauri::generate_handler![
             open_pdf_info,
@@ -524,16 +719,56 @@ pub fn run() {
             dwg_view,
             dwg_all,
             dwg_region,
+            dwg_scan_lintels,
             dwg_pick,
             dwg_paint,
             dwg_paint_export,
+            copy_drawing,
+            set_xref_folders,
             scan_beam_codes,
             list_beam_columns,
             check_schedule_columns,
             export_beam_excel,
+            read_doors_pdf,
             export_doors_excel,
+            export_lintel_sheet,
+            read_masonry_progress,
             measure_walls,
         ])
         .run(tauri::generate_context!())
         .expect("error while running QSheet application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("qsheet-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn copy_target_refuses_the_source_itself() {
+        let dir = temp_dir("copy-same");
+        let source = dir.join("ban-ve.dwg");
+        std::fs::write(&source, b"x").unwrap();
+        let source = source.to_string_lossy().into_owned();
+        let err = check_copy_target(&source, &source).unwrap_err();
+        assert!(err.contains("file gốc"), "unexpected error: {err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn copy_target_accepts_another_file() {
+        let dir = temp_dir("copy-other");
+        let source = dir.join("ban-ve.dwg");
+        let output = dir.join("ban-ve_ban-sao.dwg");
+        std::fs::write(&source, b"x").unwrap();
+        let source = source.to_string_lossy().into_owned();
+        let output = output.to_string_lossy().into_owned();
+        assert!(check_copy_target(&source, &output).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

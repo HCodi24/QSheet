@@ -6,10 +6,15 @@ import type {
   DwgPayload,
   ExportBeamResult,
   ExportDoorsResult,
+  LintelScanResult,
+  LintelTableRow,
+  MasonryProgress,
   PdfInfo,
   PdfPageData,
+  ReadDoorsResult,
   ScheduleCheck,
   Spot,
+  WallCodeGroup,
   WallMeasureResult,
   PaintSymbol,
   PaintedWalls,
@@ -207,6 +212,17 @@ export async function pickDwgFile(): Promise<string | null> {
   return paths[0] ?? null;
 }
 
+export async function pickExcelFile(): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return "DEMO://DATA_CUA.xlsx";
+  }
+  const picked = await open({
+    multiple: false,
+    filters: [{ name: "Excel Workbook", extensions: ["xlsx"] }],
+  });
+  return normalizePickedPaths(picked)[0] ?? null;
+}
+
 export async function pickSaveExcel(defaultName: string): Promise<string | null> {
   if (!isTauriRuntime()) {
     return `C:\\Exports\\${defaultName}`;
@@ -276,21 +292,84 @@ export async function paintDwgWalls(path: string, polygon: Spot[], symbols: Pain
   return invoke<PaintedWalls>("dwg_paint", { path, polygon, symbols });
 }
 
-/** Asks where to save, then writes a painted copy; null if the user cancels. */
+/** Scans lintel tables and wall matches inside a region; empty in the browser demo. */
+export async function scanDwgLintels(
+  path: string,
+  polygon: Spot[],
+  wallGroups: Array<Pick<WallCodeGroup, "code" | "symbols">> = []
+): Promise<LintelScanResult> {
+  if (!isTauriRuntime() || path.startsWith("DEMO://")) {
+    return { rows: [], incomplete: [], warnings: [] };
+  }
+  return invoke<LintelScanResult>("dwg_scan_lintels", { path, polygon, wallGroups });
+}
+
+/** Writes the lintel rows into the "Lanh tô" sheet of `workbook`; returns the written path. */
+export async function exportLintelSheet(workbook: string, rows: LintelTableRow[]): Promise<string> {
+  if (!isTauriRuntime() || workbook.startsWith("DEMO://")) {
+    await new Promise((r) => setTimeout(r, 260));
+    return workbook;
+  }
+  return invoke<string>("export_lintel_sheet", { workbook, rows });
+}
+
+/** Asks where to save a copy of a PDF or DWG; null if the user cancels. */
+export async function saveFileCopy(path: string): Promise<string | null> {
+  if (!isTauriRuntime() || path.startsWith("DEMO://")) return null;
+  const name = path.split(/[\\/]/).pop() ?? path;
+  const dot = name.lastIndexOf(".");
+  const extension = dot > 0 ? name.slice(dot + 1) : "";
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const copyName = extension ? `${stem}_ban-sao.${extension}` : `${stem}_ban-sao`;
+  const dir = path.slice(0, path.length - name.length);
+  const output = await save({
+    defaultPath: `${dir}${copyName}`,
+    filters: extension
+      ? [{ name: extension.toUpperCase(), extensions: [extension] }]
+      : undefined,
+  });
+  if (output) await invoke("copy_drawing", { path, output });
+  return output;
+}
+
+/** Writes the painted drawing to `target`, asking where if none; null if the user cancels. */
 export async function exportPaintedDwg(
   path: string,
   polygon: Spot[],
   symbols: PaintSymbol[],
-  colours: [number, number, number][]
+  colours: [number, number, number][],
+  target?: string
 ): Promise<{ output: string; walls: number } | null> {
   if (!isTauriRuntime() || path.startsWith("DEMO://")) return null;
-  const output = await save({
-    defaultPath: path.replace(/\.dwg$/i, "_to-tuong.dwg"),
-    filters: [{ name: "AutoCAD DWG", extensions: ["dwg"] }],
-  });
+  const output =
+    target ??
+    (await save({
+      defaultPath: path.replace(/(_to-tuong)*\.dwg$/i, "_to-tuong.dwg"),
+      filters: [{ name: "AutoCAD DWG", extensions: ["dwg"] }],
+    }));
   if (!output) return null;
   const walls = await invoke<number>("dwg_paint_export", { path, output, polygon, symbols, colours });
   return { output, walls };
+}
+
+const XREF_KEY = "qsheet.xrefFolders";
+
+function savedXrefFolders(): string[] {
+  try {
+    const folders = JSON.parse(localStorage.getItem(XREF_KEY) ?? "[]");
+    return Array.isArray(folders) ? folders.filter((f) => typeof f === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Asks for a folder holding referenced drawings (xref), remembers it, and returns whether one was added. */
+export async function addXrefFolder(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  const folder = await open({ directory: true, title: "Chọn thư mục chứa các bản vẽ tham chiếu (xref)" });
+  if (typeof folder !== "string") return false;
+  localStorage.setItem(XREF_KEY, JSON.stringify([...new Set([...savedXrefFolders(), folder])]));
+  return true;
 }
 
 export async function readDwgFile(path: string): Promise<DwgPayload> {
@@ -341,6 +420,7 @@ export async function readDwgFile(path: string): Promise<DwgPayload> {
       missing: [],
     };
   }
+  await invoke("set_xref_folders", { folders: savedXrefFolders() });
   return invoke<DwgPayload>("read_dwg_file", { path });
 }
 
@@ -412,6 +492,27 @@ export async function exportBeamExcel(
   });
 }
 
+export async function readDoorsPdf(
+  path: string,
+  first: number,
+  last: number
+): Promise<ReadDoorsResult> {
+  if (!isTauriRuntime() || path.startsWith("DEMO://")) {
+    await new Promise((r) => setTimeout(r, 260));
+    return {
+      count: 4,
+      doors: [
+        { code: "D1", width: 1000, height: 2200, kind: "Door" },
+        { code: "D2", width: 900, height: 2200, kind: "Door" },
+        { code: "S1", width: 1600, height: 1500, kind: "Window" },
+        { code: "VK1", width: 3200, height: 2800, kind: "Glass" },
+      ],
+      skipped: [],
+    };
+  }
+  return invoke<ReadDoorsResult>("read_doors_pdf", { path, first, last });
+}
+
 export async function exportDoorsExcel(
   path: string,
   first: number,
@@ -438,6 +539,31 @@ export async function exportDoorsExcel(
     last,
     output,
   });
+}
+
+export async function readMasonryProgress(
+  path: string
+): Promise<MasonryProgress> {
+  if (!isTauriRuntime() || path.startsWith("DEMO://")) {
+    await new Promise((r) => setTimeout(r, 260));
+    return {
+      path,
+      name: path.split(/[\\/]/).pop() || "DATA_CUA.xlsx",
+      doors: {
+        count: 4,
+        doors: [
+          { code: "D1", width: 1000, height: 2200, kind: "Door" },
+          { code: "D2", width: 900, height: 2200, kind: "Door" },
+          { code: "S1", width: 1600, height: 1500, kind: "Window" },
+          { code: "VK1", width: 3200, height: 2800, kind: "Glass" },
+        ],
+        skipped: [],
+      },
+      completedSteps: [1],
+      nextStep: 2,
+    };
+  }
+  return invoke<MasonryProgress>("read_masonry_progress", { path });
 }
 
 export async function measureWalls(

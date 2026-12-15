@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import {
+  FileSpreadsheet,
   GripVertical,
   Layers,
   LayoutGrid,
@@ -26,6 +27,7 @@ const TAB_META: Record<
   wall: { label: "Tường & Cửa", icon: Ruler },
   dwg: { label: "Layer DWG", icon: Layers },
   paint: { label: "Tô màu", icon: Paintbrush },
+  excel: { label: "Xuất Excel", icon: FileSpreadsheet },
 };
 
 interface InspectorDockProps {

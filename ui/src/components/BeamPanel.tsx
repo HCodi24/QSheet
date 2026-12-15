@@ -13,6 +13,7 @@ import {
   Trash2,
 } from "lucide-react";
 import type { BeamCode, ColumnMeta, ExportBeamResult, Spot } from "../types";
+import { PageRangeInput } from "./PageRangeInput";
 import { QSheetSpinner } from "./QSheetLoader";
 
 interface BeamPanelProps {
@@ -194,31 +195,12 @@ export function BeamPanel({
           )}
         </div>
 
-        <div className="flex items-center gap-2 mb-2.5">
-          <label className="text-xs text-slate-500 dark:text-slate-400 shrink-0">Từ trang</label>
-          <input
-            type="number"
-            min={1}
-            max={Math.max(1, pageCount)}
-            value={scheduleRange[0]}
-            onChange={(e) => {
-              const v = Math.max(1, Math.min(Math.max(1, pageCount), Number(e.target.value) || 1));
-              onChangeScheduleRange([v, Math.max(v, scheduleRange[1])]);
-            }}
-            className="w-16 h-8 px-2 text-center font-mono tabular-nums text-xs rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
-          />
-          <label className="text-xs text-slate-500 dark:text-slate-400 shrink-0">đến</label>
-          <input
-            type="number"
-            min={1}
-            max={Math.max(1, pageCount)}
-            value={scheduleRange[1]}
-            onChange={(e) => {
-              const v = Math.max(1, Math.min(Math.max(1, pageCount), Number(e.target.value) || 1));
-              onChangeScheduleRange([Math.min(v, scheduleRange[0]), v]);
-            }}
-            className="w-16 h-8 px-2 text-center font-mono tabular-nums text-xs rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
-          />
+        <PageRangeInput
+          range={scheduleRange}
+          pageCount={pageCount}
+          onChange={onChangeScheduleRange}
+          className="mb-2.5"
+        >
           <button
             type="button"
             disabled={!hasPdf || checkingCols}
@@ -228,7 +210,7 @@ export function BeamPanel({
             {checkingCols ? <QSheetSpinner className="w-3.5 h-3.5" /> : <Table2 className="w-3.5 h-3.5" />}
             Kiểm tra
           </button>
-        </div>
+        </PageRangeInput>
 
         <div className="space-y-1 max-h-48 overflow-y-auto pr-1">
           {columns.map((col) => (

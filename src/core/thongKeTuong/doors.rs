@@ -1,10 +1,14 @@
 //! The door cards of the schedule ("chi tiết cửa"): code, width and height, as an Excel sheet.
 
 use crate::core::thongKeDam::scan;
+use calamine::{open_workbook_auto, Data, Reader};
 use pdf_extract::Document;
 use regex::Regex;
 use rust_xlsxwriter::{Color, Format, FormatAlign, FormatBorder, Formula, Workbook, XlsxError};
 use std::path::Path;
+
+/// The sheet that holds the door rows, in the workbook [`write`] produces.
+pub const SHEET: &str = "data";
 
 /// What a card describes, in the order the sheet lists the groups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +49,16 @@ impl Kind {
         } else {
             Kind::Other
         }
+    }
+
+    /// The kind a group's mark in the last column stands for; unknown marks are `Other`.
+    pub fn from_mark(mark: &str) -> Self {
+        let mark = mark.trim();
+        Kind::ALL
+            .iter()
+            .find(|(_, _, known)| !known.is_empty() && *known == mark)
+            .map(|(kind, _, _)| *kind)
+            .unwrap_or(Kind::Other)
     }
 }
 
@@ -130,7 +144,7 @@ pub fn write(doors: &[Door], output: &Path) -> Result<(), XlsxError> {
 
     let mut workbook = Workbook::new();
     let sheet = workbook.add_worksheet();
-    sheet.set_name("data")?;
+    sheet.set_name(SHEET)?;
     let columns = [("KH", 110), ("Rộng", 90), ("Cao", 90), ("Diện tích cửa\n(m2)", 130), ("Loại cửa", 110)];
     for (col, (name, width)) in columns.into_iter().enumerate() {
         sheet.set_column_width_pixels(col as u16, width)?;
@@ -165,6 +179,57 @@ pub fn write(doors: &[Door], output: &Path) -> Result<(), XlsxError> {
     workbook.save(output)
 }
 
+/// The trimmed text of a cell; empty cells give an empty string.
+fn text(cell: Option<&Data>) -> String {
+    match cell {
+        Some(Data::String(s)) => s.trim().to_string(),
+        Some(Data::Empty) | None => String::new(),
+        Some(other) => other.to_string().trim().to_string(),
+    }
+}
+
+/// The number in a cell, whether the reader gives it as a float, an integer or text.
+fn number(cell: Option<&Data>) -> Option<f64> {
+    match cell {
+        Some(Data::Float(f)) => Some(*f),
+        Some(Data::Int(i)) => Some(*i as f64),
+        Some(Data::String(s)) => s.trim().replace(',', ".").parse().ok(),
+        _ => None,
+    }
+}
+
+/// Reads back a workbook written by [`write`]: the sheet [`SHEET`] with the header `KH`, `Rộng`, `Cao`.
+/// Returns `Ok(None)` when the workbook has no such sheet or its header is different.
+pub fn read_excel(path: &Path) -> Result<Option<Vec<Door>>, String> {
+    let mut book = open_workbook_auto(path).map_err(|e| format!("không mở được file Excel: {e}"))?;
+    if !book.sheet_names().iter().any(|n| n == SHEET) {
+        return Ok(None);
+    }
+    let range = book.worksheet_range(SHEET).map_err(|e| format!("không đọc được sheet {SHEET}: {e}"))?;
+    let header = [text(range.get((0, 0))), text(range.get((0, 1))), text(range.get((0, 2)))];
+    if header != ["KH", "Rộng", "Cao"] {
+        return Ok(None);
+    }
+    let mut doors = Vec::new();
+    for row in 1..range.height() {
+        // A yellow group-title row has no code in column A.
+        let code = text(range.get((row, 0)));
+        if code.is_empty() {
+            continue;
+        }
+        let (Some(width), Some(height)) = (number(range.get((row, 1))), number(range.get((row, 2)))) else {
+            continue;
+        };
+        doors.push(Door {
+            code,
+            width: (width * 1000.0).round() as u32,
+            height: (height * 1000.0).round() as u32,
+            kind: Kind::from_mark(&text(range.get((row, 4)))),
+        });
+    }
+    Ok(Some(doors))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,6 +248,20 @@ mod tests {
             [door("Dcc", 1000, 2200, Kind::Door), door("Dt1", 4000, 2800, Kind::Glass)]
         );
         assert_eq!(found.skipped, ["Lc t4.1"]);
+    }
+
+    #[test]
+    fn excel_round_trip() {
+        let doors = vec![
+            Door { code: "D1".into(), width: 1000, height: 2200, kind: Kind::Door },
+            Door { code: "S1".into(), width: 1200, height: 1500, kind: Kind::Window },
+            Door { code: "VK1".into(), width: 4000, height: 2800, kind: Kind::Glass },
+        ];
+        let path = std::env::temp_dir().join(format!("qsheet_doors_{}.xlsx", std::process::id()));
+        write(&doors, &path).expect("write ok");
+        let read_back = read_excel(&path);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(read_back.expect("read ok").expect("has sheet"), doors);
     }
 }
 

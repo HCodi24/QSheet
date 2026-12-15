@@ -1,5 +1,6 @@
 import {
   Download,
+  FileSpreadsheet,
   Layers,
   LayoutGrid,
   Paintbrush,
@@ -9,7 +10,7 @@ import {
 import { QSheetSpinner } from "./QSheetLoader";
 import type { UpdateUiState } from "../update";
 
-export type SidebarTab = "beam" | "wall" | "dwg" | "paint";
+export type SidebarTab = "beam" | "wall" | "dwg" | "paint" | "excel";
 
 interface LeftSidebarProps {
   activeTab: SidebarTab;
@@ -89,6 +90,7 @@ export function LeftSidebar({
       icon: Layers,
     },
     { id: "paint", label: "Tô màu", icon: Paintbrush },
+    { id: "excel", label: "Xuất Excel", icon: FileSpreadsheet },
   ];
 
   return (

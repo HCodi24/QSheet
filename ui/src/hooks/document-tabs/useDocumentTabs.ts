@@ -249,6 +249,17 @@ export function useDocumentTabs(
     [pdfLongSide, updateTab]
   );
 
+  /** Reads a saved-over drawing again, in any tab showing it, keeping the view. */
+  const reloadDwg = useCallback(
+    async (path: string) => {
+      const open = tabsRef.current.filter((t) => t.doc.kind === "dwg" && t.doc.data.path === path);
+      if (open.length === 0) return;
+      const data = await readDwgFile(path);
+      for (const { id } of open) updateTab(id, (t) => ({ ...t, doc: { kind: "dwg", data } }));
+    },
+    [updateTab]
+  );
+
   const openDrawingPaths = useCallback(
     async (paths: string[]) => {
       const pdfs: string[] = [];
@@ -359,6 +370,7 @@ export function useDocumentTabs(
     openPdfPaths,
     openDwgPaths,
     openDrawingPaths,
+    reloadDwg,
     selectTab,
     closeTab,
     closeRegion,
