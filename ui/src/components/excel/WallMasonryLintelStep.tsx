@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   ChevronDown,
   FileSpreadsheet,
@@ -235,7 +236,15 @@ function ResultTable({
                 row.floorHeightM !== undefined &&
                 Number.isFinite(row.floorHeightM) &&
                 row.floorHeightM > 0;
-              const pilasterKl1t = hasHeight ? row.floorHeightM! * row.count : null;
+              const beamSlab =
+                row.beamSlabM !== null &&
+                row.beamSlabM !== undefined &&
+                Number.isFinite(row.beamSlabM) &&
+                row.beamSlabM > 0
+                  ? row.beamSlabM
+                  : 0;
+              const netHeight = hasHeight ? Math.max(0, row.floorHeightM! - beamSlab) : null;
+              const pilasterKl1t = netHeight !== null ? netHeight * row.count : null;
               const pilasterTotalKl = pilasterKl1t !== null ? pilasterKl1t * st : null;
               return (
                 <tr key={`${title}-${row.floor}-${row.kh}-${row.kt}-${index}`}>
@@ -250,7 +259,9 @@ function ResultTable({
                           floor: e.target.value.toUpperCase(),
                         })
                       }
-                      className={`w-12 px-1 py-0.5 text-center rounded border border-transparent hover:border-slate-200 dark:hover:border-slate-700 focus:border-[#1E3A8A] dark:focus:border-[#3b82f6] bg-transparent text-slate-700 dark:text-slate-200 ${FOCUS_RING}`}
+                      style={{ width: `${Math.max(4, Math.min(15, row.floor.length + 1))}ch` }}
+                      title={row.floor || undefined}
+                      className={`px-1 py-0.5 text-center rounded border border-transparent hover:border-slate-200 dark:hover:border-slate-700 focus:border-[#1E3A8A] dark:focus:border-[#3b82f6] bg-transparent text-slate-700 dark:text-slate-200 ${FOCUS_RING}`}
                     />
                   </td>
                   <td className="px-1 py-1 text-center">
@@ -536,6 +547,7 @@ export function WallMasonryLintelStep({
     : null;
   const sharedPairs = findSharedSymbolPairs(scan.wallGroups);
   const showResults =
+    hasAnyRows ||
     scan.status !== "idle" ||
     scan.warnings.length > 0 ||
     scan.incomplete.length > 0;
@@ -553,7 +565,7 @@ export function WallMasonryLintelStep({
       ? "Đang quét"
       : scan.status === "error"
         ? "Lỗi"
-        : scan.status === "done"
+        : hasAnyRows || scan.status === "done"
           ? doneBadge
           : "Chưa quét";
   const exportLabel = exporting
@@ -580,12 +592,14 @@ export function WallMasonryLintelStep({
         <div className="flex items-center gap-2 min-w-0">
           <span
             className={`w-5 h-5 rounded-full grid place-items-center text-[11px] font-mono font-semibold shrink-0 ${
-              ready
-                ? "bg-[#1E3A8A]/10 text-[#1E3A8A] dark:bg-[#3b82f6]/15 dark:text-[#60a5fa]"
-                : "bg-slate-100 text-slate-400 dark:bg-slate-800 dark:text-slate-500"
+              hasAnyRows
+                ? "bg-emerald-600 text-white"
+                : ready
+                  ? "bg-[#1E3A8A]/10 text-[#1E3A8A] dark:bg-[#3b82f6]/15 dark:text-[#60a5fa]"
+                  : "bg-slate-100 text-slate-400 dark:bg-slate-800 dark:text-slate-500"
             }`}
           >
-            2
+            {hasAnyRows ? <Check className="w-3 h-3" strokeWidth={2.5} /> : "2"}
           </span>
           <span
             className={`text-xs font-semibold truncate ${
@@ -599,7 +613,13 @@ export function WallMasonryLintelStep({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+          <span
+            className={`px-1.5 py-0.5 rounded-md text-[10px] font-medium ${
+              hasAnyRows && !scanning && scan.status !== "error"
+                ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 font-mono tabular-nums font-semibold"
+                : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"
+            }`}
+          >
             {badge}
           </span>
           <ChevronDown
@@ -640,6 +660,56 @@ export function WallMasonryLintelStep({
             <div className="h-8 px-2.5 rounded-lg border border-dashed border-slate-200 dark:border-slate-800 flex items-center gap-1.5 text-[11px] text-slate-400 dark:text-slate-500">
               <PenTool className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
               <span className="truncate">Chưa mở bản vẽ DWG</span>
+            </div>
+          )}
+
+          {/* Existing floors already loaded from Excel or scanned in previous regions */}
+          {scan.floorGroups.length > 0 && (
+            <div className="rounded-lg border border-emerald-500/25 bg-emerald-50/70 dark:bg-emerald-950/25 px-2.5 py-2 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-800 dark:text-emerald-300 min-w-0">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                  <span className="truncate">Đã có {scan.totalFloorCount} tầng</span>
+                </span>
+                {scan.loadedWorkbookName && (
+                  <span
+                    title={`Đã nạp từ ${scan.loadedWorkbookName}`}
+                    className="text-[10px] text-emerald-700/80 dark:text-emerald-400/80 truncate max-w-[140px]"
+                  >
+                    từ file Excel
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-1">
+                {scan.floorGroups.map((fg) => (
+                  <span
+                    key={fg.label}
+                    title={
+                      fg.expandedKeys.length > 1
+                        ? `${fg.label} (${fg.expandedKeys.join(", ")})`
+                        : fg.label
+                    }
+                    className="inline-flex items-center gap-1 rounded-md bg-white dark:bg-slate-900 border border-emerald-500/30 pl-2 pr-1 py-0.5 text-[11px] font-mono font-semibold text-emerald-800 dark:text-emerald-200"
+                  >
+                    <span>{fg.label}</span>
+                    <button
+                      type="button"
+                      disabled={scanning}
+                      title={`Xoá dữ liệu ${fg.label}`}
+                      aria-label={`Xoá dữ liệu tầng ${fg.label}`}
+                      onClick={() => scan.removeFloor(fg.label)}
+                      className="w-4 h-4 grid place-items-center rounded text-emerald-600/70 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer disabled:opacity-40"
+                    >
+                      <X className="w-2.5 h-2.5" strokeWidth={1.8} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+
+              <p className="text-[10px] text-emerald-800/75 dark:text-emerald-300/75 leading-snug">
+                Quét thêm vùng mới sẽ tự ghép thêm tầng, giữ nguyên các tầng đã có.
+              </p>
             </div>
           )}
 
@@ -830,7 +900,7 @@ export function WallMasonryLintelStep({
                 </p>
               )}
 
-              {scan.status === "done" && hasAnyRows && (
+              {hasAnyRows && (
                 <>
                   {rows.length > 0 && (
                     <ResultTable title="Lanh tô" rows={rows} onUpdateRow={scan.updateRow} />

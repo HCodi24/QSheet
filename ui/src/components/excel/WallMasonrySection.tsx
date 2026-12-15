@@ -54,6 +54,8 @@ export function WallMasonrySection({
   const [resetKey, setResetKey] = useState(0);
 
   const hasDoors = (masonry.doorData?.count ?? 0) > 0;
+  const step2Ready =
+    hasDoors || lintelScan.rows.length > 0 || lintelScan.pilasterRows.length > 0;
   const prevHasDoorsRef = useRef(hasDoors);
 
   const wallSymbolCount = lintelScan.wallGroups.reduce(
@@ -132,7 +134,11 @@ export function WallMasonrySection({
     if (lintelScan.pilasterRows.length > 0) {
       parts.push(`${lintelScan.pilasterRows.length} dòng Bổ trụ`);
     }
-    dataSummaryItems.push(`Bước 2: ${parts.join(" · ")}`);
+    const floorsSuffix =
+      lintelScan.floorGroups.length > 0
+        ? ` (${lintelScan.floorGroups.map((f) => f.label).join(", ")})`
+        : "";
+    dataSummaryItems.push(`Bước 2: ${parts.join(" · ")}${floorsSuffix}`);
   }
   if (lintelScan.hasScannedFloorHeights) {
     dataSummaryItems.push("Cao tầng đã quét cho Bổ trụ");
@@ -238,10 +244,19 @@ export function WallMasonrySection({
                 />
                 <span className="min-w-0 break-words">
                   {masonry.workbookName}
-                  {masonry.resumeStep !== null && masonry.resumeStep > 1 && (
-                    <span className="text-slate-400 dark:text-slate-500">
-                      {` · đã xong Bước ${masonry.resumeStep - 1} → tiếp Bước ${masonry.resumeStep}`}
+                  {lintelScan.floorGroups.length > 0 ? (
+                    <span className="text-emerald-700 dark:text-emerald-400">
+                      {` · đã có ${lintelScan.floorGroups
+                        .map((f) => f.label)
+                        .join(", ")} (${lintelScan.totalFloorCount} tầng)`}
                     </span>
+                  ) : (
+                    masonry.resumeStep !== null &&
+                    masonry.resumeStep > 1 && (
+                      <span className="text-slate-400 dark:text-slate-500">
+                        {` · đã xong Bước ${masonry.resumeStep - 1} → tiếp Bước ${masonry.resumeStep}`}
+                      </span>
+                    )
                   )}
                 </span>
               </div>
@@ -270,7 +285,7 @@ export function WallMasonrySection({
 
           <div className="px-3.5 py-3">
             <WallMasonryLintelStep
-              ready={hasDoors}
+              ready={step2Ready}
               expanded={step2Open}
               onToggle={() => setStep2Open((v) => !v)}
               openPdfs={openPdfs}

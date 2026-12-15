@@ -593,7 +593,31 @@ export async function readMasonryProgress(
         ],
         skipped: [],
       },
-      completedSteps: [1],
+      lintels: [
+        { floor: "T2", kh: "TNN100", kt: "LT100x200", kl1t: 1.6, count: 0, floorCount: 1 },
+        { floor: "T3-4", kh: "TNT100", kt: "LT100x200", kl1t: 59.9, count: 0, floorCount: 2 },
+      ],
+      pilasters: [
+        {
+          floor: "T2",
+          kh: "TNN200",
+          kt: "BT200x200",
+          kl1t: 60.0,
+          count: 15,
+          floorCount: 1,
+          floorHeightM: 4.0,
+        },
+        {
+          floor: "T3-4",
+          kh: "TNT100",
+          kt: "BT100x200",
+          kl1t: 96.1,
+          count: 31,
+          floorCount: 2,
+          floorHeightM: 3.1,
+        },
+      ],
+      completedSteps: [1, 2],
       nextStep: 2,
     };
   }

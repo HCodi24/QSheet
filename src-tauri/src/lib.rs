@@ -97,6 +97,8 @@ struct MasonryProgressDto {
     path: String,
     name: String,
     doors: Option<ReadDoorsDto>,
+    lintels: Vec<LintelRowDto>,
+    pilasters: Vec<LintelRowDto>,
     completed_steps: Vec<u8>,
     next_step: u8,
 }
@@ -196,6 +198,21 @@ struct LintelRowDto {
     floor_count: u32,
     #[serde(default)]
     floor_height_m: Option<f64>,
+    #[serde(default)]
+    beam_slab_m: Option<f64>,
+}
+
+fn lintel_row_to_dto(r: thongKeTuong::lintels::LintelRow) -> LintelRowDto {
+    LintelRowDto {
+        floor: r.floor,
+        kh: r.kh,
+        kt: r.kt,
+        kl1t: (r.length_m * 100.0).round() / 100.0,
+        count: r.count,
+        floor_count: r.floor_count.max(1),
+        floor_height_m: r.floor_height_m,
+        beam_slab_m: r.beam_slab_m,
+    }
 }
 
 #[derive(Serialize)]
@@ -386,20 +403,11 @@ fn dwg_scan_lintels(
             symbols: g.symbols.into_iter().map(Into::into).collect(),
         })
         .collect();
-    let to_dto = |r: thongKeTuong::lintels::LintelRow| LintelRowDto {
-        floor: r.floor,
-        kh: r.kh,
-        kt: r.kt,
-        kl1t: (r.length_m * 100.0).round() / 100.0,
-        count: r.count,
-        floor_count: r.floor_count.max(1),
-        floor_height_m: r.floor_height_m,
-    };
     with_drawing(&state, &path, |drawing| {
         let found = thongKeTuong::lintels::scan_with_walls(drawing, &polygon, &groups);
         LintelScanDto {
-            rows: found.rows.into_iter().map(to_dto).collect(),
-            pilaster_rows: found.pilaster_rows.into_iter().map(to_dto).collect(),
+            rows: found.rows.into_iter().map(lintel_row_to_dto).collect(),
+            pilaster_rows: found.pilaster_rows.into_iter().map(lintel_row_to_dto).collect(),
             incomplete: found.incomplete,
             warnings: found.warnings,
         }
@@ -428,6 +436,7 @@ fn export_lintel_sheet(
         count: r.count,
         floor_count: r.floor_count.max(1),
         floor_height_m: r.floor_height_m,
+        beam_slab_m: r.beam_slab_m,
     };
     let lintel_rows: Vec<thongKeTuong::lintels::LintelRow> = rows.into_iter().map(from_dto).collect();
     let pilasters: Vec<thongKeTuong::lintels::LintelRow> =
@@ -744,19 +753,39 @@ fn read_masonry_progress(path: String) -> Result<MasonryProgressDto, String> {
             skipped: vec![],
         }
     });
-    // Steps 2 (lanh tô) and 3 (tường) will be detected once those steps write their own sheets.
+    let saved_step2 = thongKeTuong::lintel_sheet::read_lintel_and_pilaster_sheets(&pb)?;
+    let lintels: Vec<LintelRowDto> = saved_step2
+        .lintels
+        .into_iter()
+        .map(lintel_row_to_dto)
+        .collect();
+    let pilasters: Vec<LintelRowDto> = saved_step2
+        .pilasters
+        .into_iter()
+        .map(lintel_row_to_dto)
+        .collect();
+
     let mut completed_steps: Vec<u8> = Vec::new();
     if doors.as_ref().is_some_and(|d| d.count > 0) {
         completed_steps.push(1);
     }
-    if doors.is_none() {
-        return Err("File Excel này không có sheet dữ liệu của quy trình Khối lượng tường xây (thiếu sheet \"data\" với cột KH/Rộng/Cao)".into());
+    if !lintels.is_empty() || !pilasters.is_empty() {
+        completed_steps.push(2);
     }
-    let next_step = if completed_steps.contains(&1) { 2 } else { 1 };
+    if doors.is_none() && lintels.is_empty() && pilasters.is_empty() {
+        return Err("File Excel này không có sheet dữ liệu của quy trình Khối lượng tường xây (thiếu sheet \"data\", \"Lanh tô\" hoặc \"Bổ trụ\")".into());
+    }
+    let next_step = if completed_steps.contains(&1) || completed_steps.contains(&2) {
+        2
+    } else {
+        1
+    };
     Ok(MasonryProgressDto {
         path,
         name,
         doors,
+        lintels,
+        pilasters,
         completed_steps,
         next_step,
     })

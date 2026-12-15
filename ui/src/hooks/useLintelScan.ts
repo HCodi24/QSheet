@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   exportLintelSheet,
   openPdfInfo,
@@ -12,11 +12,19 @@ import type { ActiveDoc, LintelTableRow, PdfInfo, Spot, WallCodeGroup } from "..
 
 export type PageRange = [number, number];
 
+export interface FloorSummaryItem {
+  label: string;
+  expandedKeys: string[];
+}
+
 export interface LintelScan {
   status: "idle" | "scanning" | "done" | "error";
   scannedDwgName: string | null;
+  loadedWorkbookName: string | null;
   rows: LintelTableRow[];
   pilasterRows: LintelTableRow[];
+  floorGroups: FloorSummaryItem[];
+  totalFloorCount: number;
   incomplete: string[];
   warnings: string[];
   error: string | null;
@@ -34,6 +42,12 @@ export interface LintelScan {
   updatePilasterRow: (
     index: number,
     patch: Partial<Pick<LintelTableRow, "floor" | "kh" | "floorCount" | "floorHeightM">>
+  ) => void;
+  removeFloor: (floorLabel: string) => void;
+  loadFromWorkbook: (
+    workbookName: string,
+    lintels: LintelTableRow[],
+    pilasters: LintelTableRow[]
   ) => void;
   // Optional floor-height scanning for the Pilaster ("Bổ trụ") sheet.
   floorHeightPdf: PdfInfo | null;
@@ -146,6 +160,153 @@ function applyFloorHeightMap(
   });
 }
 
+function floorSortTuple(floor: string): [number, number, string] {
+  const trimmed = floor.trim();
+  if (!trimmed) return [6, 0, ""];
+  const keys = expandFloorKeys(trimmed);
+  const first = keys[0] ?? canonicalFloorKey(trimmed);
+  const ham = first.match(/^H(\d+)$/);
+  if (ham) return [0, Number.parseInt(ham[1], 10), trimmed];
+  if (first === "TRỆT") return [1, 0, trimmed];
+  if (first === "LỬNG") return [2, 0, trimmed];
+  const tang = first.match(/^T(\d+)/);
+  if (tang) return [3, Number.parseInt(tang[1], 10), trimmed];
+  if (first === "SÂN THƯỢNG" || first === "TUM" || first.startsWith("MÁI")) {
+    return [4, 0, trimmed];
+  }
+  return [5, 0, trimmed];
+}
+
+function compareFloors(a: string, b: string): number {
+  const [ga, na, sa] = floorSortTuple(a);
+  const [gb, nb, sb] = floorSortTuple(b);
+  if (ga !== gb) return ga - gb;
+  if (na !== nb) return na - nb;
+  return sa.localeCompare(sb, undefined, { numeric: true });
+}
+
+function sortLintelRows(rows: LintelTableRow[]): LintelTableRow[] {
+  return [...rows].sort((a, b) => {
+    const fc = compareFloors(a.floor, b.floor);
+    if (fc !== 0) return fc;
+    const aEmptyKh = a.kh.trim() ? 0 : 1;
+    const bEmptyKh = b.kh.trim() ? 0 : 1;
+    if (aEmptyKh !== bEmptyKh) return aEmptyKh - bEmptyKh;
+    const kc = a.kh.localeCompare(b.kh, undefined, { numeric: true });
+    if (kc !== 0) return kc;
+    return a.kt.localeCompare(b.kt, undefined, { numeric: true });
+  });
+}
+
+function mergeRowsByFloor(
+  base: LintelTableRow[],
+  incoming: LintelTableRow[]
+): LintelTableRow[] {
+  if (incoming.length === 0) return base;
+  if (base.length === 0) return sortLintelRows(incoming);
+
+  const incomingExpanded = new Set<string>();
+  const incomingExact = new Set<string>();
+  let incomingHasEmptyFloor = false;
+
+  for (const row of incoming) {
+    const trimmed = row.floor.trim();
+    if (!trimmed) {
+      incomingHasEmptyFloor = true;
+      continue;
+    }
+    const exact = canonicalFloorKey(trimmed);
+    if (exact) incomingExact.add(exact);
+    for (const k of expandFloorKeys(trimmed)) {
+      incomingExpanded.add(k);
+    }
+  }
+
+  // Preserve manual Excel fields (GIAO DẦM/SÀN, CAO TẦNG) when re-scanning an existing floor.
+  const prevByFullKey = new Map<string, LintelTableRow>();
+  const prevByFloorKt = new Map<string, LintelTableRow>();
+  for (const row of base) {
+    const f = canonicalFloorKey(row.floor);
+    prevByFullKey.set(`${f}|${row.kh}|${row.kt}`, row);
+    if (!prevByFloorKt.has(`${f}|${row.kt}`)) {
+      prevByFloorKt.set(`${f}|${row.kt}`, row);
+    }
+  }
+
+  const enrichedIncoming = incoming.map((row) => {
+    const f = canonicalFloorKey(row.floor);
+    const prev =
+      prevByFullKey.get(`${f}|${row.kh}|${row.kt}`) ?? prevByFloorKt.get(`${f}|${row.kt}`);
+    if (!prev) return row;
+    return {
+      ...row,
+      floorHeightM:
+        row.floorHeightM !== undefined && row.floorHeightM !== null
+          ? row.floorHeightM
+          : (prev.floorHeightM ?? null),
+      beamSlabM:
+        row.beamSlabM !== undefined && row.beamSlabM !== null
+          ? row.beamSlabM
+          : (prev.beamSlabM ?? null),
+    };
+  });
+
+  const keptBase = base.filter((row) => {
+    const trimmed = row.floor.trim();
+    if (!trimmed) return !incomingHasEmptyFloor;
+    const exact = canonicalFloorKey(trimmed);
+    if (exact && incomingExact.has(exact)) return false;
+    const keys = expandFloorKeys(trimmed);
+    if (keys.some((k) => incomingExpanded.has(k))) return false;
+    return true;
+  });
+
+  return sortLintelRows([...keptBase, ...enrichedIncoming]);
+}
+
+function extractFloorHeightsFromRows(rows: LintelTableRow[]): Record<string, number> {
+  const map: Record<string, number> = {};
+  for (const row of rows) {
+    if (
+      row.floorHeightM === null ||
+      row.floorHeightM === undefined ||
+      !Number.isFinite(row.floorHeightM) ||
+      row.floorHeightM <= 0
+    ) {
+      continue;
+    }
+    const rounded = Math.round(row.floorHeightM * 100) / 100;
+    const exact = canonicalFloorKey(row.floor);
+    if (exact) map[exact] = rounded;
+    for (const key of expandFloorKeys(row.floor)) {
+      map[key] = rounded;
+    }
+  }
+  return map;
+}
+
+function summarizeFloors(
+  rows: LintelTableRow[],
+  pilasterRows: LintelTableRow[]
+): { floorGroups: FloorSummaryItem[]; totalFloorCount: number } {
+  const seen = new Map<string, string>();
+  for (const r of [...rows, ...pilasterRows]) {
+    const trimmed = r.floor.trim();
+    if (!trimmed) continue;
+    const key = canonicalFloorKey(trimmed) || trimmed.toUpperCase();
+    if (!seen.has(key)) seen.set(key, trimmed);
+  }
+  const labels = Array.from(seen.values()).sort(compareFloors);
+  const allExpanded = new Set<string>();
+  const floorGroups = labels.map((label) => {
+    const expandedKeys = expandFloorKeys(label);
+    const effective = expandedKeys.length > 0 ? expandedKeys : [label];
+    for (const k of effective) allExpanded.add(k);
+    return { label, expandedKeys: effective };
+  });
+  return { floorGroups, totalFloorCount: allExpanded.size };
+}
+
 function clampRange([rawFirst, rawLast]: PageRange, pageCount: number): PageRange {
   const max = Math.max(1, pageCount);
   const first = Math.min(Math.max(1, rawFirst), max);
@@ -169,6 +330,7 @@ export function useLintelScan(
 ): LintelScan {
   const [status, setStatus] = useState<LintelScan["status"]>("idle");
   const [scannedDwgName, setScannedDwgName] = useState<string | null>(null);
+  const [loadedWorkbookName, setLoadedWorkbookName] = useState<string | null>(null);
   const [rows, setRows] = useState<LintelTableRow[]>([]);
   const [pilasterRows, setPilasterRows] = useState<LintelTableRow[]>([]);
   const [incomplete, setIncomplete] = useState<string[]>([]);
@@ -222,6 +384,10 @@ export function useLintelScan(
   rowsRef.current = rows;
   const pilasterRowsRef = useRef<LintelTableRow[]>(pilasterRows);
   pilasterRowsRef.current = pilasterRows;
+  // Snapshot of rows before the currently active DWG region scan so auto-rescanning on wall-symbol
+  // changes replaces only the active region while preserving previously loaded/scanned floors.
+  const baseRowsRef = useRef<LintelTableRow[]>([]);
+  const basePilasterRowsRef = useRef<LintelTableRow[]>([]);
   const nextGroupSeqRef = useRef(3);
   // The workbook this drawing session last exported to, reused when no workbook is open.
   const lastExportRef = useRef<string | null>(null);
@@ -257,15 +423,24 @@ export function useLintelScan(
   }, []);
 
   const runScan = useCallback(
-    (targetPath: string, targetName: string | null, polygon: Spot[]) => {
+    (
+      targetPath: string,
+      targetName: string | null,
+      polygon: Spot[],
+      isFreshRegion: boolean
+    ) => {
       const id = ++requestRef.current;
       const payload = wallGroupsRef.current.map(({ code, symbols }) => ({ code, symbols }));
+      if (isFreshRegion) {
+        baseRowsRef.current = rowsRef.current;
+        basePilasterRowsRef.current = pilasterRowsRef.current;
+      }
+      const baseLintels = baseRowsRef.current;
+      const basePilasters = basePilasterRowsRef.current;
       scannedPathRef.current = targetPath;
       setScannedDwgName(targetName ?? (targetPath.split(/[\\/]/).pop() || targetPath));
       lastScannedKeyRef.current = JSON.stringify(payload);
       setStatus("scanning");
-      setRows([]);
-      setPilasterRows([]);
       setIncomplete([]);
       setWarnings([]);
       setError(null);
@@ -273,10 +448,27 @@ export function useLintelScan(
       scanDwgLintels(targetPath, polygon, payload)
         .then((result) => {
           if (requestRef.current !== id) return;
-          setRows(result.rows ?? []);
-          setPilasterRows(
-            applyFloorHeightMap(result.pilasterRows ?? [], floorHeightMapRef.current)
+          const scannedLintels = result.rows ?? [];
+          const scannedPilasters = applyFloorHeightMap(
+            result.pilasterRows ?? [],
+            floorHeightMapRef.current
           );
+          const hasBase = baseLintels.length > 0 || basePilasters.length > 0;
+          if (scannedLintels.length === 0 && scannedPilasters.length === 0 && hasBase) {
+            setRows(baseLintels);
+            setPilasterRows(basePilasters);
+            setIncomplete(result.incomplete ?? []);
+            setWarnings([
+              "Vùng vừa quét không tìm thấy bảng lanh tô/bổ trụ mới — vẫn giữ nguyên các tầng đã có.",
+              ...(result.warnings ?? []),
+            ]);
+            setStatus("done");
+            return;
+          }
+          const mergedLintels = mergeRowsByFloor(baseLintels, scannedLintels);
+          const mergedPilasters = mergeRowsByFloor(basePilasters, scannedPilasters);
+          setRows(mergedLintels);
+          setPilasterRows(mergedPilasters);
           setIncomplete(result.incomplete ?? []);
           setWarnings(result.warnings ?? []);
           setStatus("done");
@@ -286,6 +478,58 @@ export function useLintelScan(
           setStatus("error");
           setError(String(e));
         });
+    },
+    [resetExport]
+  );
+
+  const loadFromWorkbook = useCallback(
+    (workbookName: string, lintels: LintelTableRow[], pilasters: LintelTableRow[]) => {
+      requestRef.current += 1;
+      floorHeightReqRef.current += 1;
+      armedRef.current = null;
+      scannedPathRef.current = null;
+      lastScannedKeyRef.current = null;
+      lastExportRef.current = null;
+      const sortedLintels = sortLintelRows(lintels);
+      const sortedPilasters = sortLintelRows(pilasters);
+      const hasSaved = sortedLintels.length > 0 || sortedPilasters.length > 0;
+      const savedHeights = extractFloorHeightsFromRows(sortedPilasters);
+      const hasSavedHeights = Object.keys(savedHeights).length > 0;
+      baseRowsRef.current = sortedLintels;
+      basePilasterRowsRef.current = sortedPilasters;
+      setRows(sortedLintels);
+      setPilasterRows(sortedPilasters);
+      setScannedDwgName(null);
+      setLoadedWorkbookName(hasSaved ? workbookName : null);
+      setIncomplete([]);
+      setWarnings([]);
+      setError(null);
+      setStatus(hasSaved ? "done" : "idle");
+      setFloorHeightMap(savedHeights);
+      setFloorHeightStatus(hasSavedHeights ? "done" : "idle");
+      setFloorHeightError(null);
+      setFloorHeightUsedOcr(false);
+      resetExport();
+    },
+    [resetExport]
+  );
+
+  const removeFloor = useCallback(
+    (floorLabel: string) => {
+      const targetKey = canonicalFloorKey(floorLabel) || floorLabel.trim().toUpperCase();
+      const keep = (r: LintelTableRow) =>
+        (canonicalFloorKey(r.floor) || r.floor.trim().toUpperCase()) !== targetKey;
+      const nextLintels = rowsRef.current.filter(keep);
+      const nextPilasters = pilasterRowsRef.current.filter(keep);
+      baseRowsRef.current = baseRowsRef.current.filter(keep);
+      basePilasterRowsRef.current = basePilasterRowsRef.current.filter(keep);
+      setRows(nextLintels);
+      setPilasterRows(nextPilasters);
+      if (nextLintels.length === 0 && nextPilasters.length === 0) {
+        setStatus("idle");
+        setLoadedWorkbookName(null);
+      }
+      resetExport();
     },
     [resetExport]
   );
@@ -301,7 +545,10 @@ export function useLintelScan(
     armedRef.current = null;
     scannedPathRef.current = null;
     lastScannedKeyRef.current = null;
+    baseRowsRef.current = [];
+    basePilasterRowsRef.current = [];
     setScannedDwgName(null);
+    setLoadedWorkbookName(null);
     setStatus("idle");
     setRows([]);
     setPilasterRows([]);
@@ -318,8 +565,11 @@ export function useLintelScan(
     scannedPathRef.current = null;
     lastScannedKeyRef.current = null;
     lastExportRef.current = null;
+    baseRowsRef.current = [];
+    basePilasterRowsRef.current = [];
     nextGroupSeqRef.current = 3;
     setScannedDwgName(null);
+    setLoadedWorkbookName(null);
     setStatus("idle");
     setRows([]);
     setPilasterRows([]);
@@ -373,7 +623,7 @@ export function useLintelScan(
       minX + fx * Math.max(1e-3, maxX - minX),
       maxY - fy * Math.max(1e-3, maxY - minY),
     ]);
-    runScan(path, dwgNameRef.current, polygon);
+    runScan(path, dwgNameRef.current, polygon, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [region, path, bounds, armTick]);
 
@@ -402,7 +652,7 @@ export function useLintelScan(
         minX + fx * Math.max(1e-3, maxX - minX),
         maxY - fy * Math.max(1e-3, maxY - minY),
       ]);
-      runScan(activePath, dwgNameRef.current, polygon);
+      runScan(activePath, dwgNameRef.current, polygon, false);
     }, 350);
     return () => window.clearTimeout(timer);
   }, [wallGroups, region, path, bounds, runScan]);
@@ -555,10 +805,11 @@ export function useLintelScan(
         );
         return;
       }
-      setFloorHeightMap(nextMap);
+      const mergedMap = { ...floorHeightMapRef.current, ...nextMap };
+      setFloorHeightMap(mergedMap);
       setFloorHeightUsedOcr(res.usedOcr);
       // Apply ONLY to the floors currently present in the Bổ trụ table.
-      setPilasterRows((all) => applyFloorHeightMap(all, nextMap));
+      setPilasterRows((all) => applyFloorHeightMap(all, mergedMap));
       setFloorHeightStatus("done");
       resetExport();
     } catch (e) {
@@ -618,11 +869,19 @@ export function useLintelScan(
     }
   }, [workbookPath]);
 
+  const { floorGroups, totalFloorCount } = useMemo(
+    () => summarizeFloors(rows, pilasterRows),
+    [rows, pilasterRows]
+  );
+
   return {
     status,
     scannedDwgName,
+    loadedWorkbookName,
     rows,
     pilasterRows,
+    floorGroups,
+    totalFloorCount,
     incomplete,
     warnings,
     error,
@@ -638,6 +897,8 @@ export function useLintelScan(
     removeWallSymbol,
     updateRow,
     updatePilasterRow,
+    removeFloor,
+    loadFromWorkbook,
     floorHeightPdf,
     floorHeightRange,
     floorHeightStatus,

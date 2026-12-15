@@ -8,7 +8,14 @@ import {
   readDoorsPdf,
   readMasonryProgress,
 } from "../api";
-import type { PdfInfo, ReadDoorsResult } from "../types";
+import type { LintelTableRow, PdfInfo, ReadDoorsResult } from "../types";
+
+export interface ResumedStep2Data {
+  token: number;
+  workbookName: string;
+  lintels: LintelTableRow[];
+  pilasters: LintelTableRow[];
+}
 
 export interface WallMasonryExcel {
   doorPdf: PdfInfo | null;
@@ -25,6 +32,8 @@ export interface WallMasonryExcel {
   resumeStep: number | null;
   /** Bumped on each successful resume so UI effects can react. */
   resumeToken: number;
+  /** Step 2 rows loaded from the last resumed workbook (if any). */
+  resumedStep2: ResumedStep2Data | null;
   resuming: boolean;
   resumeError: string | null;
   pickDoorPdf: () => Promise<void>;
@@ -57,10 +66,12 @@ export function useWallMasonryExcel(
   const [workbookName, setWorkbookName] = useState<string | null>(null);
   const [resumeStep, setResumeStep] = useState<number | null>(null);
   const [resumeToken, setResumeToken] = useState(0);
+  const [resumedStep2, setResumedStep2] = useState<ResumedStep2Data | null>(null);
   const [resuming, setResuming] = useState(false);
   const [resumeError, setResumeError] = useState<string | null>(null);
   const manualPdfRef = useRef(false);
   const requestRef = useRef(0);
+  const resumeSeqRef = useRef(0);
 
   // Auto-attach the active/first open PDF if the user hasn't picked one yet,
   // and keep pageCount in sync once an open PDF finishes loading its metadata.
@@ -207,13 +218,20 @@ export function useWallMasonryExcel(
     try {
       const progress = await readMasonryProgress(path);
       if (requestRef.current !== request) return;
+      const nextToken = ++resumeSeqRef.current;
       setDoorData(progress.doors);
       setDoorError(null);
       setDoorExportOutput(null);
       setWorkbookPath(progress.path);
       setWorkbookName(progress.name);
       setResumeStep(progress.nextStep);
-      setResumeToken((n) => n + 1);
+      setResumedStep2({
+        token: nextToken,
+        workbookName: progress.name,
+        lintels: progress.lintels ?? [],
+        pilasters: progress.pilasters ?? [],
+      });
+      setResumeToken(nextToken);
     } catch (e) {
       if (requestRef.current !== request) return;
       setResumeError(String(e));
@@ -238,6 +256,7 @@ export function useWallMasonryExcel(
     setWorkbookPath(null);
     setWorkbookName(null);
     setResumeStep(null);
+    setResumedStep2(null);
     setResumeError(null);
     const fallbackPdf = activePdf ?? openPdfs[0] ?? null;
     setDoorPdf(fallbackPdf);
@@ -256,6 +275,7 @@ export function useWallMasonryExcel(
     workbookName,
     resumeStep,
     resumeToken,
+    resumedStep2,
     resuming,
     resumeError,
     pickDoorPdf,

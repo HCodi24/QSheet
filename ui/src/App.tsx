@@ -168,6 +168,13 @@ export default function App() {
     active?.regionTarget === "lintel" && regionClosed ? regionPoints : EMPTY_POINTS;
   const lintel = useLintelScan(doc, lintelRegion, wallMasonry.workbookPath, openPdfs);
 
+  // Hydrate Step 2 ("Lanh tô" & "Bổ trụ") whenever the user resumes an existing masonry workbook.
+  useEffect(() => {
+    const resumed = wallMasonry.resumedStep2;
+    if (!resumed) return;
+    lintel.loadFromWorkbook(resumed.workbookName, resumed.lintels, resumed.pilasters);
+  }, [wallMasonry.resumedStep2, lintel.loadFromWorkbook]);
+
   // Ctrl+S saves the open file, Ctrl+Shift+S under another name. The webview's own "save page" never helps.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

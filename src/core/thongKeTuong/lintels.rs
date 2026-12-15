@@ -21,6 +21,7 @@ pub struct LintelRow {
     pub count: u64,
     pub floor_count: u32,
     pub floor_height_m: Option<f64>,
+    pub beam_slab_m: Option<f64>,
 }
 
 /// The lintel and pilaster totals, incomplete detail columns, and floor-plan matching warnings.
@@ -59,28 +60,63 @@ const MIN_SIZE: u32 = 50;
 /// Rotation tolerance, in radians, for horizontal and vertical text.
 const ROTATION_TOLERANCE: f32 = 0.2;
 
+/// Returns true if the suffix after `LT` / `BT` / `TTR` looks like a structural element code:
+/// starts with a digit, `-`, `(`, or a 1–3 letter floor/type tag (such as `ĐH`, `DH`, `M`, `H`,
+/// `ST`, `KT`) immediately followed by `-`, `(`, or a digit. Multi-word prose is rejected.
+fn has_valid_code_tail(rest: &str) -> bool {
+    let before_paren = rest.split('(').next().unwrap_or(rest).trim_end();
+    if before_paren.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let mut chars = rest.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if first.is_ascii_digit() || first == '-' || first == '(' {
+        return true;
+    }
+    if first.is_alphabetic() {
+        let mut letters = 1usize;
+        for ch in chars {
+            if ch == '-' || ch == '(' || ch.is_ascii_digit() {
+                return true;
+            }
+            if ch.is_alphabetic() && letters < 3 {
+                letters += 1;
+            } else {
+                return false;
+            }
+        }
+    }
+    false
+}
+
 /// Classifies a detail-table or floor-plan anchor name:
-/// - Lintel: `LT` or `LM` followed by a digit, e.g. `LT3-1200E`, `LM2-tr(200x300)`.
-/// - Pilaster: `BT` followed by a digit, `-`, or `(`, e.g. `BT2-1(100x200)`, `BT17-2(200x200)`;
-///   or `Ttr` standalone / followed by `(`, digit, or `-`, e.g. `Ttr(200x200)`.
+/// - Lintel: `LT` followed by a valid code tail (e.g. `LT3-1200E`, `LTĐH-1200E`, `LT-1200E`,
+///   `LTH1-1200`), or `LM` followed by a digit (e.g. `LM2-tr(200x300)` — excludes `LMTĐH` facade
+///   louvers).
+/// - Pilaster: `BT` followed by a valid code tail (e.g. `BT2-1(100x200)`, `BTĐH-1(100x200)`,
+///   `BTĐH-2`, `BT17-2`), or `Ttr` standalone / with code tail (e.g. `Ttr(200x200)`).
 fn classify_anchor(text: &str) -> Option<ElementKind> {
     let upper = text.trim().to_uppercase();
-    let bytes = upper.as_bytes();
-    if bytes.len() >= 3 && bytes[0] == b'L' && (bytes[1] == b'T' || bytes[1] == b'M') {
-        if bytes[2].is_ascii_digit() {
+    if let Some(rest) = upper.strip_prefix("LT") {
+        if has_valid_code_tail(rest) {
             return Some(ElementKind::Lintel);
         }
     }
-    if bytes.len() >= 3 && bytes[0] == b'B' && bytes[1] == b'T' {
-        if bytes[2].is_ascii_digit() || bytes[2] == b'-' || bytes[2] == b'(' {
+    if let Some(rest) = upper.strip_prefix("LM") {
+        if rest.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+            return Some(ElementKind::Lintel);
+        }
+    }
+    if let Some(rest) = upper.strip_prefix("BT") {
+        if has_valid_code_tail(rest) {
             return Some(ElementKind::Pilaster);
         }
     }
-    if upper.starts_with("TTR") {
-        match bytes.get(3).copied() {
-            None | Some(b'(') | Some(b'-') | Some(b' ') => return Some(ElementKind::Pilaster),
-            Some(c) if c.is_ascii_digit() => return Some(ElementKind::Pilaster),
-            _ => {}
+    if let Some(rest) = upper.strip_prefix("TTR") {
+        if rest.is_empty() || rest.trim_start().starts_with('(') || has_valid_code_tail(rest) {
+            return Some(ElementKind::Pilaster);
         }
     }
     None
@@ -197,6 +233,7 @@ struct FloorSpec {
     prefix: &'static str,
     nums: Vec<u32>,
     is_plan_title: bool,
+    is_generic: bool,
 }
 
 fn format_floor_nums(prefix: &str, nums: &[u32]) -> String {
@@ -259,6 +296,7 @@ fn parse_floor_list_after_keyword(
                 prefix,
                 nums: vec![first_num],
                 is_plan_title,
+                is_generic: false,
             });
         }
     }
@@ -343,6 +381,7 @@ fn parse_floor_list_after_keyword(
         prefix,
         nums,
         is_plan_title,
+        is_generic: false,
     })
 }
 
@@ -375,6 +414,7 @@ fn extract_floor_from_title(text: &str) -> Option<FloorSpec> {
                 prefix: "H",
                 nums: vec![1],
                 is_plan_title,
+                is_generic: false,
             });
         }
     }
@@ -384,6 +424,17 @@ fn extract_floor_from_title(text: &str) -> Option<FloorSpec> {
             let after = &upper[pos + kw.len()..];
             if let Some(spec) = parse_floor_list_after_keyword(after, "T", is_plan_title) {
                 return Some(spec);
+            }
+            let trimmed = after.trim_start();
+            if trimmed.starts_with("ĐIỂN HÌNH") || trimmed.starts_with("DIEN HINH") {
+                return Some(FloorSpec {
+                    label: "TĐH".into(),
+                    count: 1,
+                    prefix: "T",
+                    nums: Vec::new(),
+                    is_plan_title,
+                    is_generic: true,
+                });
             }
         }
     }
@@ -396,6 +447,7 @@ fn extract_floor_from_title(text: &str) -> Option<FloorSpec> {
                 prefix: "",
                 nums: Vec::new(),
                 is_plan_title,
+                is_generic: false,
             });
         }
     }
@@ -414,15 +466,19 @@ fn extract_floor_from_anchor(name: &str, anchor_floor_re: &Regex) -> Option<Floo
             prefix: "T",
             nums: vec![num],
             is_plan_title: false,
+            is_generic: false,
         })
     })
 }
 
 fn plan_subsumes(plan: &FloorSpec, sub: &FloorSpec) -> bool {
-    plan.is_plan_title
-        && plan.count > sub.count
-        && !plan.prefix.is_empty()
-        && plan.prefix == sub.prefix
+    if !plan.is_plan_title || plan.is_generic || plan.prefix.is_empty() || plan.prefix != sub.prefix {
+        return false;
+    }
+    if sub.is_generic {
+        return !plan.nums.is_empty();
+    }
+    plan.count > sub.count
         && !sub.nums.is_empty()
         && sub.nums.iter().all(|n| plan.nums.contains(n))
 }
@@ -448,17 +504,28 @@ fn detect_floor_for_anchor(
         return (String::new(), 1);
     };
 
-    // If a sub-table title says "CHI TIẾT BỔ TRỤ TẦNG 3" (ST=1) while the enclosing floor-plan
-    // title says "MẶT BẰNG LANH TÔ, BỔ TRỤ ... TẦNG 3,4" (ST=2), use the plan's full floor range.
-    if let Some((_, plan)) = titles
+    // If a sub-table title says "CHI TIẾT BỔ TRỤ TẦNG 3" (ST=1) or "TẦNG ĐIỂN HÌNH" while the
+    // enclosing floor-plan title above says "MẶT BẰNG ... TẦNG 3,4" or "TẦNG 5,6,9,10,15",
+    // inherit the plan's full floor list and count.
+    let subsuming = titles
         .iter()
-        .filter(|(_, t)| plan_subsumes(t, &chosen))
+        .filter(|(pos, t)| pos[1] >= anchor.at[1] - 2000.0 && plan_subsumes(t, &chosen))
         .min_by(|(a, _), (b, _)| {
             let da = (a[0] - anchor.at[0]).hypot(a[1] - anchor.at[1]);
             let db = (b[0] - anchor.at[0]).hypot(b[1] - anchor.at[1]);
             da.total_cmp(&db)
         })
-    {
+        .or_else(|| {
+            titles
+                .iter()
+                .filter(|(_, t)| plan_subsumes(t, &chosen))
+                .min_by(|(a, _), (b, _)| {
+                    let da = (a[0] - anchor.at[0]).hypot(a[1] - anchor.at[1]);
+                    let db = (b[0] - anchor.at[0]).hypot(b[1] - anchor.at[1]);
+                    da.total_cmp(&db)
+                })
+        });
+    if let Some((_, plan)) = subsuming {
         return (plan.label.clone(), plan.count);
     }
 
@@ -682,6 +749,7 @@ fn totals_to_rows(
             count,
             floor_count: floor_count.max(1),
             floor_height_m: None,
+            beam_slab_m: None,
         })
         .collect()
 }
@@ -1038,6 +1106,7 @@ mod tests {
                 count: 2,
                 floor_count: 1,
                 floor_height_m: None,
+                beam_slab_m: None,
             }]
         );
         assert!(scan.incomplete.is_empty());
@@ -1322,10 +1391,10 @@ mod tests {
         assert_eq!(
             scan.rows,
             vec![
-                LintelRow { floor: "T2".into(), kh: "TNN200".into(), kt: "LT200x180".into(), length_m: 2.4, count: 2, floor_count: 1, floor_height_m: None },
-                LintelRow { floor: "T2".into(), kh: "TNT100".into(), kt: "LT100x200".into(), length_m: 1.1, count: 1, floor_count: 1, floor_height_m: None },
-                LintelRow { floor: "T2".into(), kh: "TNT200".into(), kt: "LT200x180".into(), length_m: 1.2, count: 1, floor_count: 1, floor_height_m: None },
-                LintelRow { floor: "T2".into(), kh: "TVS100".into(), kt: "LT100x200".into(), length_m: 1.1, count: 1, floor_count: 1, floor_height_m: None },
+                LintelRow { floor: "T2".into(), kh: "TNN200".into(), kt: "LT200x180".into(), length_m: 2.4, count: 2, floor_count: 1, floor_height_m: None, beam_slab_m: None },
+                LintelRow { floor: "T2".into(), kh: "TNT100".into(), kt: "LT100x200".into(), length_m: 1.1, count: 1, floor_count: 1, floor_height_m: None, beam_slab_m: None },
+                LintelRow { floor: "T2".into(), kh: "TNT200".into(), kt: "LT200x180".into(), length_m: 1.2, count: 1, floor_count: 1, floor_height_m: None, beam_slab_m: None },
+                LintelRow { floor: "T2".into(), kh: "TVS100".into(), kt: "LT100x200".into(), length_m: 1.1, count: 1, floor_count: 1, floor_height_m: None, beam_slab_m: None },
             ]
         );
     }
@@ -1407,6 +1476,7 @@ mod tests {
                 count: 2,
                 floor_count: 1,
                 floor_height_m: None,
+                beam_slab_m: None,
             }]
         );
         assert_eq!(scan.warnings.len(), 2, "warnings: {:?}", scan.warnings);
@@ -1493,9 +1563,9 @@ mod tests {
         assert_eq!(
             scan.pilaster_rows,
             vec![
-                LintelRow { floor: "T2".into(), kh: "TNN200".into(), kt: "BT200x200".into(), length_m: 4.0, count: 1, floor_count: 1, floor_height_m: None },
-                LintelRow { floor: "T2".into(), kh: "TNT100".into(), kt: "BT100x200".into(), length_m: 4.0, count: 1, floor_count: 1, floor_height_m: None },
-                LintelRow { floor: "T2".into(), kh: "TNT200".into(), kt: "BT200x200".into(), length_m: 4.0, count: 1, floor_count: 1, floor_height_m: None },
+                LintelRow { floor: "T2".into(), kh: "TNN200".into(), kt: "BT200x200".into(), length_m: 4.0, count: 1, floor_count: 1, floor_height_m: None, beam_slab_m: None },
+                LintelRow { floor: "T2".into(), kh: "TNT100".into(), kt: "BT100x200".into(), length_m: 4.0, count: 1, floor_count: 1, floor_height_m: None, beam_slab_m: None },
+                LintelRow { floor: "T2".into(), kh: "TNT200".into(), kt: "BT200x200".into(), length_m: 4.0, count: 1, floor_count: 1, floor_height_m: None, beam_slab_m: None },
             ]
         );
         assert_eq!(scan.warnings.len(), 2, "warnings: {:?}", scan.warnings);
@@ -1558,6 +1628,73 @@ mod tests {
                 count: 5,
                 floor_count: 2,
                 floor_height_m: None,
+                beam_slab_m: None,
+            }]
+        );
+    }
+
+    #[test]
+    fn scans_typical_floor_codes_ltdh_btdh_and_ignores_facade_louver_lmtdh() {
+        assert_eq!(classify_anchor("LTĐH-1200E"), Some(ElementKind::Lintel));
+        assert_eq!(classify_anchor("LTĐH-4450G"), Some(ElementKind::Lintel));
+        assert_eq!(classify_anchor("LTDH-1100G"), Some(ElementKind::Lintel));
+        assert_eq!(classify_anchor("BTĐH-1(100x200)"), Some(ElementKind::Pilaster));
+        assert_eq!(classify_anchor("BTĐH-2"), Some(ElementKind::Pilaster));
+        assert_eq!(classify_anchor("LMTĐH-1(250x350)"), None);
+        assert_eq!(classify_anchor("LMTĐH-2"), None);
+        assert_eq!(classify_anchor("BTCT"), None);
+        assert_eq!(classify_anchor("BT M250"), None);
+
+        let labels = vec![
+            lbl(
+                0.0,
+                18_000.0,
+                0.0,
+                "MẶT BẰNG LANH TÔ, BỔ TRỤ, LAM MẶT TIỀN  TẦNG  5,6,9,10,15  TL: 1/100",
+            ),
+            lbl(0.0, 7_000.0, 0.0, "CHI TIẾT LANH TÔ TẦNG ĐIỂN HÌNH - TƯỜNG 200"),
+            lbl(0.0, 5_000.0, 0.0, "LTĐH-1200E"),
+            lbl(500.0, 4_000.0, 0.0, "200"),
+            lbl(-200.0, 3_000.0, FRAC_PI_2, "100"),
+            lbl(0.0, 1_000.0, 0.0, "L=1200, SL=03"),
+            lbl(10_000.0, 7_000.0, 0.0, "CHI TIẾT BỔ TRỤ TẦNG ĐIỂN HÌNH"),
+            lbl(10_000.0, 5_000.0, 0.0, "BTĐH-1(100x200)"),
+            lbl(10_500.0, 4_000.0, 0.0, "100"),
+            lbl(9_800.0, 3_000.0, FRAC_PI_2, "200"),
+            lbl(10_000.0, 0.0, 0.0, "L=3100, SL=31"),
+            lbl(20_000.0, 7_000.0, 0.0, "LAM MẶT TIỀN TẦNG ĐIỂN HÌNH"),
+            lbl(20_000.0, 5_000.0, 0.0, "LMTĐH-1(250x350)"),
+            lbl(20_500.0, 4_000.0, 0.0, "250"),
+            lbl(19_800.0, 3_000.0, FRAC_PI_2, "350"),
+            lbl(20_000.0, 0.0, 0.0, "L=3100, SL=12"),
+        ];
+
+        let scan = scan_tables(&labels, &ALL);
+        assert!(scan.incomplete.is_empty(), "incomplete: {:?}", scan.incomplete);
+        assert_eq!(
+            scan.rows,
+            vec![LintelRow {
+                floor: "T5,6,9,10,15".into(),
+                kh: String::new(),
+                kt: "LT200x100".into(),
+                length_m: 3.6,
+                count: 3,
+                floor_count: 5,
+                floor_height_m: None,
+                beam_slab_m: None,
+            }]
+        );
+        assert_eq!(
+            scan.pilaster_rows,
+            vec![LintelRow {
+                floor: "T5,6,9,10,15".into(),
+                kh: String::new(),
+                kt: "BT100x200".into(),
+                length_m: 96.1,
+                count: 31,
+                floor_count: 5,
+                floor_height_m: None,
+                beam_slab_m: None,
             }]
         );
     }

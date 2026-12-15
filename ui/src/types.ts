@@ -64,6 +64,8 @@ export interface MasonryProgress {
   path: string;
   name: string;
   doors: ReadDoorsResult | null;
+  lintels: LintelTableRow[];
+  pilasters: LintelTableRow[];
   completedSteps: number[];
   nextStep: number;
 }
@@ -149,6 +151,7 @@ export interface LintelTableRow {
   count: number;
   floorCount: number;
   floorHeightM?: number | null;
+  beamSlabM?: number | null;
 }
 
 export interface FloorHeightEntry {
