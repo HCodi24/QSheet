@@ -85,6 +85,13 @@ impl Builder {
             .clone()
     }
 
+    fn note_xref(&mut self, name: &str, state: &'static str) {
+        match self.out.xrefs.iter_mut().find(|x| x.name == name) {
+            Some(x) => x.count += 1,
+            None => self.out.xrefs.push(super::Xref { name: name.to_string(), state, count: 1 }),
+        }
+    }
+
     pub(super) fn entities<'b>(&mut self, document: &CadDocument, list: impl Iterator<Item = &'b EntityType>, map: &Map, depth: u32) {
         for entity in list {
             let layer = self.layer(&entity.common().layer);
@@ -112,13 +119,18 @@ impl Builder {
                     // A bound xref keeps its old path but carries its drawing inside the file, and
                     // that is what is shown: the file named may be gone, or have changed since.
                     let bound = document.entities_in_block(&i.block_name).next().is_some();
-                    match path.filter(|p| !p.is_empty() && !bound) {
+                    match path.clone().filter(|p| !p.is_empty() && !bound) {
                         Some(stored) => {
-                            if let Some(other) = self.xref(&stored) {
+                            let other = self.xref(&stored);
+                            self.note_xref(&i.block_name, if other.is_some() { "loaded" } else { "missing" });
+                            if let Some(other) = other {
                                 self.entities(&other, other.model_space_entities(), &inner, depth + 1);
                             }
                         }
                         None => {
+                            if path.as_ref().is_some_and(|p| !p.is_empty()) {
+                                self.note_xref(&i.block_name, "bound");
+                            }
                             self.entities(document, document.entities_in_block(&i.block_name), &inner, depth + 1)
                         }
                     }

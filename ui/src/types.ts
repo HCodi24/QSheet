@@ -108,6 +108,8 @@ export interface DwgPayload {
   skipped: number;
   truncated: boolean;
   missing: string[];
+  /** Referenced drawings: gắn sẵn (bound), đã nạp (loaded) or thiếu (missing). */
+  xrefs?: Array<{ name: string; state: "bound" | "loaded" | "missing"; count: number }>;
 }
 
 export type ActiveDoc =

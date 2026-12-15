@@ -11,7 +11,6 @@ export interface LintelScan {
   wallGroups: WallCodeGroup[];
   pickingGroupId: string | null;
   pickMessage: string | null;
-  hasLastRegion: boolean;
   startPicking: (groupId: string) => void;
   cancelPicking: () => void;
   pickAt: (point: Spot) => Promise<void>;
@@ -21,7 +20,6 @@ export interface LintelScan {
   removeWallSymbol: (groupId: string, index: number) => void;
   updateRow: (index: number, patch: Partial<Pick<LintelTableRow, "floor" | "kh">>) => void;
   arm: () => void;
-  rescanLastRegion: () => void;
   clear: () => void;
   exportStatus: "idle" | "exporting" | "done" | "error";
   exportedPath: string | null;
@@ -51,7 +49,6 @@ export function useLintelScan(
   const [wallGroups, setWallGroups] = useState<WallCodeGroup[]>(defaultWallGroups);
   const [pickingGroupId, setPickingGroupId] = useState<string | null>(null);
   const [pickMessage, setPickMessage] = useState<string | null>(null);
-  const [lastPolygon, setLastPolygon] = useState<Spot[] | null>(null);
   const [exportStatus, setExportStatus] = useState<LintelScan["exportStatus"]>("idle");
   const [exportedPath, setExportedPath] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -60,11 +57,16 @@ export function useLintelScan(
   const bounds = doc.kind === "dwg" ? doc.data.bounds : null;
   const pathRef = useRef<string | null>(path);
   pathRef.current = path;
+  const boundsRef = useRef<[number, number, number, number] | null>(bounds);
+  boundsRef.current = bounds;
+  const regionRef = useRef<Spot[]>(region);
+  regionRef.current = region;
   const wallGroupsRef = useRef<WallCodeGroup[]>(wallGroups);
   wallGroupsRef.current = wallGroups;
   const pickingGroupIdRef = useRef<string | null>(pickingGroupId);
   pickingGroupIdRef.current = pickingGroupId;
   const armedRef = useRef<string | null>(null);
+  const lastScannedKeyRef = useRef<string | null>(null);
   const requestRef = useRef(0);
   const rowsRef = useRef<LintelTableRow[]>(rows);
   rowsRef.current = rows;
@@ -85,14 +87,14 @@ export function useLintelScan(
   const runScan = useCallback(
     (targetPath: string, polygon: Spot[]) => {
       const id = ++requestRef.current;
-      setLastPolygon(polygon);
+      const payload = wallGroupsRef.current.map(({ code, symbols }) => ({ code, symbols }));
+      lastScannedKeyRef.current = JSON.stringify(payload);
       setStatus("scanning");
       setRows([]);
       setIncomplete([]);
       setWarnings([]);
       setError(null);
       resetExport();
-      const payload = wallGroupsRef.current.map(({ code, symbols }) => ({ code, symbols }));
       scanDwgLintels(targetPath, polygon, payload)
         .then((result) => {
           if (requestRef.current !== id) return;
@@ -116,16 +118,10 @@ export function useLintelScan(
     setArmTick((n) => n + 1);
   }, []);
 
-  const rescanLastRegion = useCallback(() => {
-    if (!pathRef.current || !lastPolygon || lastPolygon.length < 3) return;
-    setPickingGroupId(null);
-    runScan(pathRef.current, lastPolygon);
-  }, [lastPolygon, runScan]);
-
   const clear = useCallback(() => {
     requestRef.current += 1;
     armedRef.current = null;
-    setLastPolygon(null);
+    lastScannedKeyRef.current = null;
     setStatus("idle");
     setRows([]);
     setIncomplete([]);
@@ -155,8 +151,8 @@ export function useLintelScan(
   useEffect(() => {
     requestRef.current += 1;
     armedRef.current = null;
+    lastScannedKeyRef.current = null;
     lastExportRef.current = null;
-    setLastPolygon(null);
     setPickingGroupId(null);
     setPickMessage(null);
     setStatus("idle");
@@ -167,6 +163,7 @@ export function useLintelScan(
     resetExport();
   }, [path, resetExport]);
 
+  // Auto-scan immediately when the user closes a freshly drawn lintel region.
   useEffect(() => {
     if (region.length < 3 || path === null || bounds === null) return;
     if (armedRef.current !== path) return;
@@ -179,6 +176,29 @@ export function useLintelScan(
     runScan(path, polygon);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [region, path, bounds, armTick]);
+
+  // Auto re-scan when wall codes/symbols change while a scanned region is still active.
+  useEffect(() => {
+    if (region.length < 3 || path === null || bounds === null) return;
+    if (lastScannedKeyRef.current === null) return;
+    const nextKey = JSON.stringify(
+      wallGroups.map(({ code, symbols }) => ({ code, symbols }))
+    );
+    if (nextKey === lastScannedKeyRef.current) return;
+    const timer = window.setTimeout(() => {
+      const activePath = pathRef.current;
+      const activeBounds = boundsRef.current;
+      const activeRegion = regionRef.current;
+      if (!activePath || !activeBounds || activeRegion.length < 3) return;
+      const [minX, minY, maxX, maxY] = activeBounds;
+      const polygon = activeRegion.map(([fx, fy]): Spot => [
+        minX + fx * Math.max(1e-3, maxX - minX),
+        maxY - fy * Math.max(1e-3, maxY - minY),
+      ]);
+      runScan(activePath, polygon);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [wallGroups, region, path, bounds, runScan]);
 
   const startPicking = useCallback((groupId: string) => {
     setPickMessage(null);
@@ -288,7 +308,6 @@ export function useLintelScan(
     wallGroups,
     pickingGroupId,
     pickMessage,
-    hasLastRegion: lastPolygon !== null,
     startPicking,
     cancelPicking,
     pickAt,
@@ -298,7 +317,6 @@ export function useLintelScan(
     removeWallSymbol,
     updateRow,
     arm,
-    rescanLastRegion,
     clear,
     exportStatus,
     exportedPath,

@@ -62,6 +62,17 @@ pub struct Drawing {
     pub truncated: bool,
     /// Referenced drawings (xref) that were not found next to the file.
     pub missing: Vec<String>,
+    /// Every referenced drawing the file inserts: how it was read and how many times it is placed.
+    pub xrefs: Vec<Xref>,
+}
+
+/// How a referenced drawing was read: `bound` into the file itself, `loaded` from its own file, or
+/// `missing` (not found).
+#[derive(Clone, Debug)]
+pub struct Xref {
+    pub name: String,
+    pub state: &'static str,
+    pub count: usize,
 }
 
 pub fn length_sq(s: &Segment) -> f32 {
@@ -168,6 +179,7 @@ pub fn read_with(path: &Path, xref_folders: &[PathBuf]) -> Result<Drawing, Strin
             skipped: 0,
             truncated: false,
             missing: Vec::new(),
+            xrefs: Vec::new(),
         },
     };
     builder.entities(&document, document.model_space_entities(), &Map::IDENTITY, 0);

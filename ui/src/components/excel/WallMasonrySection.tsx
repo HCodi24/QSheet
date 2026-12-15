@@ -25,9 +25,10 @@ interface WallMasonrySectionProps {
   lintelScan: LintelScan;
   lintelShape: RegionShape;
   selectingLintel: boolean;
+  hasLintelRegion: boolean;
   onSelectLintelRegion: (shape: RegionShape) => void;
-  onLintelShapeChange: (shape: RegionShape) => void;
   onCancelRegion: () => void;
+  onClearRegion: () => void;
 }
 
 export function WallMasonrySection({
@@ -38,9 +39,10 @@ export function WallMasonrySection({
   lintelScan,
   lintelShape,
   selectingLintel,
+  hasLintelRegion,
   onSelectLintelRegion,
-  onLintelShapeChange,
   onCancelRegion,
+  onClearRegion,
 }: WallMasonrySectionProps) {
   const [open, setOpen] = useState(true);
   const [step1Open, setStep1Open] = useState(true);
@@ -165,9 +167,10 @@ export function WallMasonrySection({
               scan={lintelScan}
               shape={lintelShape}
               selecting={selectingLintel}
+              hasRegion={hasLintelRegion}
               onSelectRegion={onSelectLintelRegion}
-              onShapeChange={onLintelShapeChange}
               onCancelRegion={onCancelRegion}
+              onClearRegion={onClearRegion}
             />
           </div>
 

@@ -3,19 +3,16 @@ import {
   CheckCircle2,
   ChevronDown,
   FileSpreadsheet,
-  FileText,
   Info,
   Loader2,
-  Lock,
   PenTool,
   Pipette,
   Plus,
-  RefreshCw,
-  ScanLine,
   X,
 } from "lucide-react";
 import type { LintelScan } from "../../hooks/useLintelScan";
 import type { RegionShape, WallCodeGroup } from "../../types";
+import { RegionPicker } from "../RegionPicker";
 
 interface WallMasonryLintelStepProps {
   ready: boolean;
@@ -26,18 +23,14 @@ interface WallMasonryLintelStepProps {
   scan: LintelScan;
   shape: RegionShape;
   selecting: boolean;
+  hasRegion: boolean;
   onSelectRegion: (shape: RegionShape) => void;
-  onShapeChange: (shape: RegionShape) => void;
   onCancelRegion: () => void;
+  onClearRegion: () => void;
 }
 
 const FOCUS_RING =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A]/40 dark:focus-visible:ring-[#3b82f6]/50";
-
-const SHAPE_ACTIVE =
-  "bg-white text-[#1E3A8A] dark:bg-slate-900 dark:text-[#60a5fa] shadow-sm";
-const SHAPE_IDLE =
-  "text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 disabled:hover:text-slate-500 dark:disabled:hover:text-slate-400";
 
 function findSharedSymbolPairs(groups: WallCodeGroup[]): string[] {
   const bySymbol = new Map<string, string[]>();
@@ -70,9 +63,10 @@ export function WallMasonryLintelStep({
   scan,
   shape,
   selecting,
+  hasRegion,
   onSelectRegion,
-  onShapeChange,
   onCancelRegion,
+  onClearRegion,
 }: WallMasonryLintelStepProps) {
   const rows = scan.rows;
   const scanning = scan.status === "scanning";
@@ -82,6 +76,10 @@ export function WallMasonryLintelStep({
     ? scan.exportedPath.split(/[\\/]/).pop() || scan.exportedPath
     : null;
   const sharedPairs = findSharedSymbolPairs(scan.wallGroups);
+  const showResults =
+    scan.status !== "idle" ||
+    scan.warnings.length > 0 ||
+    scan.incomplete.length > 0;
   const badge = !ready
     ? "Chờ bước 1"
     : scanning
@@ -94,7 +92,7 @@ export function WallMasonryLintelStep({
 
   return (
     <div className="space-y-2.5">
-      {/* Step 2 header */}
+      {/* Step 2 header (1 line, aligned with Steps 1 & 3) */}
       <button
         type="button"
         onClick={onToggle}
@@ -111,25 +109,14 @@ export function WallMasonryLintelStep({
           >
             2
           </span>
-          <span className="min-w-0">
-            <span
-              className={`block text-[10px] uppercase tracking-wider leading-tight ${
-                ready
-                  ? "text-slate-400 dark:text-slate-500"
-                  : "text-slate-400 dark:text-slate-600"
-              }`}
-            >
-              Bước 2
-            </span>
-            <span
-              className={`block text-xs font-semibold truncate ${
-                ready
-                  ? "text-slate-900 dark:text-slate-100"
-                  : "text-slate-500 dark:text-slate-400"
-              }`}
-            >
-              Khối lượng lanh tô
-            </span>
+          <span
+            className={`text-xs font-semibold truncate ${
+              ready
+                ? "text-slate-900 dark:text-slate-100"
+                : "text-slate-500 dark:text-slate-400"
+            }`}
+          >
+            Lanh tô bổ trụ
           </span>
         </div>
 
@@ -147,76 +134,65 @@ export function WallMasonryLintelStep({
       </button>
 
       {expanded && (
-        <div className="space-y-3 pt-0.5">
+        <div className="space-y-2.5 pt-0.5">
           {!ready && (
             <p className="text-[11px] text-amber-700 dark:text-amber-400 bg-amber-50/80 dark:bg-amber-950/30 border border-amber-500/20 rounded-lg px-2.5 py-1.5">
               Hoàn thành Bước 1 (Data cửa) trước khi quét lanh tô.
             </p>
           )}
 
-          {/* Data source: PDF is locked for now, DWG only */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Nguồn dữ liệu
+          {/* Active DWG file (single compact row) */}
+          {dwgName ? (
+            <div
+              title={dwgName}
+              className="h-8 px-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center gap-1.5 text-xs"
+            >
+              <PenTool
+                className="w-3.5 h-3.5 text-[#1E3A8A] dark:text-[#60a5fa] shrink-0"
+                strokeWidth={1.5}
+              />
+              <span className="truncate font-medium text-slate-700 dark:text-slate-200">
+                {dwgName}
               </span>
-              <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800/70">
-                <button
-                  type="button"
-                  disabled
-                  aria-disabled="true"
-                  title="Tạm khóa — đang làm DWG trước"
-                  className="h-7 px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 text-slate-400 dark:text-slate-600 cursor-not-allowed"
-                >
-                  <FileText className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
-                  <span>PDF</span>
-                  <Lock className="w-3 h-3 shrink-0" strokeWidth={1.5} />
-                </button>
-                <span className="h-7 px-2.5 inline-flex items-center gap-1 rounded-md text-[11px] font-semibold bg-white text-[#1E3A8A] dark:bg-slate-900 dark:text-[#60a5fa] shadow-sm">
-                  <PenTool className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
-                  <span>DWG</span>
-                </span>
-              </div>
+              <span className="ml-auto font-mono text-[10px] font-semibold uppercase text-slate-400 shrink-0">
+                DWG
+              </span>
             </div>
+          ) : (
+            <div className="h-8 px-2.5 rounded-lg border border-dashed border-slate-200 dark:border-slate-800 flex items-center gap-1.5 text-[11px] text-slate-400 dark:text-slate-500">
+              <PenTool className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
+              <span className="truncate">Chưa mở bản vẽ DWG</span>
+            </div>
+          )}
 
-            {dwgName ? (
-              <div
-                title={dwgName}
-                className="h-8 px-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center gap-1.5 text-xs"
-              >
-                <PenTool
-                  className="w-3.5 h-3.5 text-[#1E3A8A] dark:text-[#60a5fa] shrink-0"
-                  strokeWidth={1.5}
-                />
-                <span className="truncate font-medium text-slate-700 dark:text-slate-200">
-                  {dwgName}
-                </span>
-              </div>
-            ) : (
-              <p className="text-[11px] text-slate-400 dark:text-slate-500">
-                Chưa mở bản vẽ DWG nào
-              </p>
-            )}
-          </div>
-
-          {/* Wall code groups (default TNN & TNT, editable, + add custom code) */}
+          {/* Wall code groups (compact list, + Thêm inline on header) */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Mã tường (tự nhận 100 / 200)
+                Mã tường{" "}
+                <span className="font-normal normal-case tracking-normal text-slate-400 dark:text-slate-500">
+                  (tự nhận 100/200)
+                </span>
               </span>
+              <button
+                type="button"
+                disabled={!ready || scanning}
+                onClick={scan.addWallGroup}
+                className={`h-6 px-1.5 inline-flex items-center gap-0.5 rounded-md text-[11px] font-semibold text-[#1E3A8A] dark:text-[#60a5fa] hover:bg-[#1E3A8A]/[0.08] dark:hover:bg-[#3b82f6]/15 cursor-pointer disabled:opacity-45 disabled:cursor-default transition-colors ${FOCUS_RING}`}
+              >
+                <Plus className="w-3 h-3 shrink-0" strokeWidth={2} />
+                <span>Thêm</span>
+              </button>
             </div>
 
-            <div className="space-y-1.5">
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 divide-y divide-slate-200/80 dark:divide-slate-800 bg-slate-50/50 dark:bg-slate-950/40 overflow-hidden">
               {scan.wallGroups.map((group) => {
                 const isPicking = scan.pickingGroupId === group.id;
                 return (
                   <div
                     key={group.id}
-                    className={`rounded-lg border px-2 py-1.5 space-y-1.5 transition-colors ${
-                      isPicking
-                        ? "border-[#1E3A8A] dark:border-[#3b82f6] bg-[#1E3A8A]/[0.04] dark:bg-[#3b82f6]/10"
-                        : "border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60"
+                    className={`px-1.5 py-1.5 space-y-1 transition-colors ${
+                      isPicking ? "bg-[#1E3A8A]/[0.05] dark:bg-[#3b82f6]/10" : ""
                     }`}
                   >
                     <div className="flex items-center gap-1.5">
@@ -229,7 +205,7 @@ export function WallMasonryLintelStep({
                         onChange={(e) =>
                           scan.renameWallGroup(group.id, e.target.value.toUpperCase())
                         }
-                        className={`w-20 h-7 px-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono font-semibold text-slate-800 dark:text-slate-100 placeholder:text-slate-400 disabled:opacity-50 ${FOCUS_RING}`}
+                        className={`w-16 h-7 px-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono font-semibold text-slate-800 dark:text-slate-100 placeholder:text-slate-400 disabled:opacity-50 ${FOCUS_RING}`}
                       />
                       <button
                         type="button"
@@ -247,7 +223,11 @@ export function WallMasonryLintelStep({
                       >
                         <Pipette className="w-3 h-3 shrink-0" strokeWidth={1.6} />
                         <span className="truncate">
-                          {isPicking ? "Huỷ (Esc)" : "Chọn kí hiệu"}
+                          {isPicking
+                            ? "Huỷ (Esc)"
+                            : group.symbols.length > 0
+                              ? "+ Kí hiệu"
+                              : "Chọn kí hiệu"}
                         </span>
                       </button>
                       {scan.wallGroups.length > 1 && (
@@ -257,7 +237,7 @@ export function WallMasonryLintelStep({
                           title={`Xoá mã ${group.code || "này"}`}
                           aria-label={`Xoá mã ${group.code || group.id}`}
                           onClick={() => scan.removeWallGroup(group.id)}
-                          className={`w-7 h-7 shrink-0 grid place-items-center rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer disabled:opacity-40 disabled:cursor-default ${FOCUS_RING}`}
+                          className={`w-6 h-7 shrink-0 grid place-items-center rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer disabled:opacity-40 disabled:cursor-default ${FOCUS_RING}`}
                         >
                           <X className="w-3.5 h-3.5" strokeWidth={1.5} />
                         </button>
@@ -265,8 +245,8 @@ export function WallMasonryLintelStep({
                     </div>
 
                     {isPicking && (
-                      <p className="text-[11px] text-[#1E3A8A] dark:text-[#60a5fa] leading-snug">
-                        Bấm vào giữa nét gạch tường trên bản vẽ cho mã{" "}
+                      <p className="text-[11px] text-[#1E3A8A] dark:text-[#60a5fa] leading-snug px-0.5">
+                        Bấm vào nét gạch tường trên bản vẽ cho mã{" "}
                         <span className="font-mono font-semibold">
                           {group.code.trim() || "này"}
                         </span>
@@ -274,59 +254,41 @@ export function WallMasonryLintelStep({
                       </p>
                     )}
 
-                    {group.symbols.length > 0 ? (
-                      <div className="space-y-1">
+                    {group.symbols.length > 0 && (
+                      <div className="flex flex-wrap gap-1 pt-0.5">
                         {group.symbols.map((sym, symIndex) => (
-                          <div
+                          <span
                             key={`${sym.layer}/${sym.pattern}`}
-                            className="flex items-center gap-1.5 text-[11px] bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-md px-2 py-0.5 text-slate-700 dark:text-slate-200"
+                            title={`${sym.pattern} · ${sym.layer}`}
+                            className="inline-flex items-center gap-1 max-w-full rounded bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700/80 pl-1.5 pr-0.5 py-0.5 text-[10px] text-slate-700 dark:text-slate-200"
                           >
                             <span className="font-medium shrink-0">{sym.pattern}</span>
-                            <span
-                              title={sym.layer}
-                              className="truncate text-slate-400 dark:text-slate-500"
-                            >
+                            <span className="truncate text-slate-400 dark:text-slate-500">
                               · {sym.layer}
                             </span>
                             <button
                               type="button"
                               aria-label={`Bỏ kí hiệu ${sym.pattern} layer ${sym.layer}`}
                               onClick={() => scan.removeWallSymbol(group.id, symIndex)}
-                              className="ml-auto w-5 h-5 shrink-0 grid place-items-center rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                              className="w-4 h-4 shrink-0 grid place-items-center rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
                             >
-                              <X className="w-3 h-3" strokeWidth={1.5} />
+                              <X className="w-2.5 h-2.5" strokeWidth={1.6} />
                             </button>
-                          </div>
+                          </span>
                         ))}
                       </div>
-                    ) : (
-                      !isPicking && (
-                        <p className="text-[10px] text-slate-400 dark:text-slate-500">
-                          Chưa chọn kí hiệu tường
-                        </p>
-                      )
                     )}
                   </div>
                 );
               })}
             </div>
 
-            <button
-              type="button"
-              disabled={!ready || scanning}
-              onClick={scan.addWallGroup}
-              className={`w-full h-7 px-2.5 inline-flex items-center justify-center gap-1 rounded-lg text-[11px] font-semibold border border-dashed border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer disabled:opacity-45 disabled:cursor-default ${FOCUS_RING}`}
-            >
-              <Plus className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
-              <span>Thêm mã tường</span>
-            </button>
-
             {sharedPairs.length > 0 && (
               <div className="flex items-start gap-1.5 rounded-lg bg-sky-50/80 dark:bg-sky-950/30 border border-sky-500/20 px-2.5 py-1.5 text-[11px] text-sky-800 dark:text-sky-300 leading-snug">
                 <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" strokeWidth={1.5} />
                 <span>
                   Cùng mẫu hatch ({sharedPairs.join(", ")}) → tự tách tường bao ngoài / tường
-                  trong khi quét.
+                  trong.
                 </span>
               </div>
             )}
@@ -338,113 +300,61 @@ export function WallMasonryLintelStep({
             )}
           </div>
 
-          {/* Region picker & scan trigger */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                Vùng quét
-              </span>
-              <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800/70">
-                <button
-                  type="button"
-                  disabled={selecting}
-                  onClick={() => onShapeChange("rect")}
-                  aria-pressed={shape === "rect"}
-                  className={`h-7 px-2.5 rounded-md text-[11px] font-semibold cursor-pointer disabled:cursor-default disabled:opacity-45 ${FOCUS_RING} ${
-                    shape === "rect" ? SHAPE_ACTIVE : SHAPE_IDLE
-                  }`}
-                >
-                  Chữ nhật
-                </button>
-                <button
-                  type="button"
-                  disabled={selecting}
-                  onClick={() => onShapeChange("polygon")}
-                  aria-pressed={shape === "polygon"}
-                  className={`h-7 px-2.5 rounded-md text-[11px] font-semibold cursor-pointer disabled:cursor-default disabled:opacity-45 ${FOCUS_RING} ${
-                    shape === "polygon" ? SHAPE_ACTIVE : SHAPE_IDLE
-                  }`}
-                >
-                  Đa giác
-                </button>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={!canScan}
-                onClick={() => onSelectRegion(shape)}
-                className={`flex-1 h-8 px-3 inline-flex items-center justify-center gap-1.5 rounded-lg text-xs font-semibold bg-[#1E3A8A] text-white cursor-pointer disabled:opacity-45 disabled:cursor-default ${FOCUS_RING}`}
-              >
-                {scanning ? (
+          {/* Region picker (shared component with PaintWallSection) */}
+          <RegionPicker
+            label="Vùng quét"
+            shape={shape}
+            selecting={selecting}
+            hasRegion={hasRegion}
+            disabled={!canScan}
+            busy={scanning}
+            onSelectRegion={onSelectRegion}
+            onCancelRegion={onCancelRegion}
+            onClearRegion={onClearRegion}
+            hint={
+              scanning ? (
+                <>
                   <Loader2
-                    className="w-3.5 h-3.5 shrink-0 animate-spin"
+                    className="w-3.5 h-3.5 shrink-0 animate-spin text-[#1E3A8A] dark:text-[#60a5fa]"
                     strokeWidth={1.5}
                   />
+                  <span className="text-slate-600 dark:text-slate-300">
+                    Đang quét lanh tô trong vùng…
+                  </span>
+                </>
+              ) : selecting ? (
+                shape === "rect" ? (
+                  "Bấm hai góc đối diện của khu vực cần quét."
                 ) : (
-                  <ScanLine className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
-                )}
-                <span>{scanning ? "Đang quét…" : "Quét lanh tô"}</span>
-              </button>
+                  "Bấm từng điểm quanh khu vực cần quét, bấm lại điểm đầu để đóng vùng."
+                )
+              ) : hasRegion ? (
+                "Đã chọn vùng — đổi mã tường sẽ tự quét lại."
+              ) : (
+                "Khoanh vùng chứa mặt bằng & bảng chi tiết lanh tô để quét."
+              )
+            }
+          />
 
-              {scan.hasLastRegion && !selecting && (
-                <button
-                  type="button"
-                  disabled={!canScan}
-                  title="Quét lại vùng vừa khoanh với danh sách mã tường hiện tại"
-                  onClick={scan.rescanLastRegion}
-                  className={`h-8 px-2.5 inline-flex items-center justify-center gap-1 rounded-lg text-xs font-semibold border border-slate-900/[0.12] dark:border-white/[0.12] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-45 disabled:cursor-default ${FOCUS_RING}`}
-                >
-                  <RefreshCw className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
-                  <span>Quét lại</span>
-                </button>
+          {/* Lintel table (only shown once scanned or when notices exist) */}
+          {showResults && (
+            <div className="space-y-1.5">
+              <span className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Bảng lanh tô
+              </span>
+
+              {scan.status === "error" && (
+                <div className="flex items-start gap-2 p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-700 dark:text-rose-300">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span className="break-words">{scan.error}</span>
+                </div>
               )}
-            </div>
 
-            {selecting && (
-              <div className="flex items-start justify-between gap-2 rounded-lg bg-[#1E3A8A]/5 dark:bg-[#3b82f6]/10 border border-[#1E3A8A]/15 dark:border-[#3b82f6]/20 px-2.5 py-1.5">
-                <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
-                  {shape === "rect"
-                    ? "Bấm 2 góc đối diện bao gồm mặt bằng & bảng CHI TIẾT LANH TÔ"
-                    : "Bấm các đỉnh, bấm lại điểm đầu để đóng, chuột phải để lùi, Esc để huỷ"}
+              {scan.status === "done" && rows.length === 0 && (
+                <p className="text-[11px] text-slate-400 dark:text-slate-500 leading-relaxed">
+                  Không đọc được bảng chi tiết lanh tô nào trong vùng
                 </p>
-                <button
-                  type="button"
-                  onClick={onCancelRegion}
-                  className={`shrink-0 h-6 px-2 rounded-md text-[11px] font-semibold border border-slate-900/[0.12] dark:border-white/[0.12] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer ${FOCUS_RING}`}
-                >
-                  Huỷ
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* Lintel table */}
-          <div className="space-y-1.5">
-            <span className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Bảng lanh tô
-            </span>
-
-            {scan.status === "error" && (
-              <div className="flex items-start gap-2 p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-700 dark:text-rose-300">
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                <span className="break-words">{scan.error}</span>
-              </div>
-            )}
-
-            {scan.status === "idle" && (
-              <p className="text-[11px] text-slate-400 dark:text-slate-500 leading-relaxed">
-                Chọn kí hiệu tường (nếu muốn tự ghép KH) rồi khoanh vùng chứa mặt bằng và bảng CHI
-                TIẾT LANH TÔ.
-              </p>
-            )}
-
-            {scan.status === "done" && rows.length === 0 && (
-              <p className="text-[11px] text-slate-400 dark:text-slate-500 leading-relaxed">
-                Không đọc được bảng chi tiết lanh tô nào trong vùng
-              </p>
-            )}
+              )}
 
             {scan.status === "done" && rows.length > 0 && (
               <>
@@ -588,7 +498,8 @@ export function WallMasonryLintelStep({
                 </ul>
               </div>
             )}
-          </div>
+            </div>
+          )}
         </div>
       )}
     </div>

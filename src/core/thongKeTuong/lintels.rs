@@ -970,6 +970,7 @@ mod tests {
             skipped: 0,
             truncated: false,
             missing: Vec::new(),
+            xrefs: Vec::new(),
         };
 
         let shared_sym = Symbol { layer: "TUONG".into(), pattern: "ANSI31".into() };
@@ -1051,6 +1052,7 @@ mod tests {
             skipped: 0,
             truncated: false,
             missing: Vec::new(),
+            xrefs: Vec::new(),
         };
 
         let groups = vec![WallCodeGroup {

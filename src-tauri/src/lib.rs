@@ -158,6 +158,14 @@ struct DwgPayloadDto {
     skipped: usize,
     truncated: bool,
     missing: Vec<String>,
+    xrefs: Vec<XrefDto>,
+}
+
+#[derive(Serialize)]
+struct XrefDto {
+    name: String,
+    state: &'static str,
+    count: usize,
 }
 
 #[derive(Serialize, serde::Deserialize)]
@@ -269,6 +277,11 @@ fn read_dwg_file(
         skipped: drawing.skipped,
         truncated: drawing.truncated || cap < total_segments,
         missing: drawing.missing.clone(),
+        xrefs: drawing
+            .xrefs
+            .iter()
+            .map(|x| XrefDto { name: x.name.clone(), state: x.state, count: x.count })
+            .collect(),
     };
     *state.drawing.lock().map_err(|e| e.to_string())? = Some((path, drawing));
     Ok(payload)

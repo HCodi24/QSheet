@@ -11,9 +11,10 @@ interface ExcelPanelProps {
   lintelScan: LintelScan;
   lintelShape: RegionShape;
   selectingLintel: boolean;
+  hasLintelRegion: boolean;
   onSelectLintelRegion: (shape: RegionShape) => void;
-  onLintelShapeChange: (shape: RegionShape) => void;
   onCancelRegion: () => void;
+  onClearRegion: () => void;
 }
 
 export function ExcelPanel({
@@ -24,9 +25,10 @@ export function ExcelPanel({
   lintelScan,
   lintelShape,
   selectingLintel,
+  hasLintelRegion,
   onSelectLintelRegion,
-  onLintelShapeChange,
   onCancelRegion,
+  onClearRegion,
 }: ExcelPanelProps) {
   return (
     <div className="flex flex-col gap-3 p-4">
@@ -38,9 +40,10 @@ export function ExcelPanel({
         lintelScan={lintelScan}
         lintelShape={lintelShape}
         selectingLintel={selectingLintel}
+        hasLintelRegion={hasLintelRegion}
         onSelectLintelRegion={onSelectLintelRegion}
-        onLintelShapeChange={onLintelShapeChange}
         onCancelRegion={onCancelRegion}
+        onClearRegion={onClearRegion}
       />
     </div>
   );

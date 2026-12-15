@@ -967,6 +967,7 @@ mod tests {
             skipped: 0,
             truncated: false,
             missing: Vec::new(),
+            xrefs: Vec::new(),
         };
         let symbol = pick(&drawing, [1500.0, 50.0]).unwrap();
         assert_eq!(symbol, Symbol { layer: "TUONG".into(), pattern: "ANSI31".into() });
@@ -998,6 +999,7 @@ mod tests {
             skipped: 0,
             truncated: false,
             missing: Vec::new(),
+            xrefs: Vec::new(),
         };
         let sym = Symbol { layer: "TUONG".into(), pattern: "ANSI31".into() };
         let groups = vec![
@@ -1033,6 +1035,7 @@ mod tests {
             skipped: 0,
             truncated: false,
             missing: Vec::new(),
+            xrefs: Vec::new(),
         };
         let groups = vec![
             WallCodeGroup { code: "TNN".into(), symbols: vec![Symbol { layer: "W_OUT".into(), pattern: "ANSI31".into() }] },

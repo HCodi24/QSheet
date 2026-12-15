@@ -44,7 +44,7 @@ export default function App() {
   const [pdfLongSide, setPdfLongSide] = useState(2400);
   const [dwgFull, setDwgFull] = useState(false);
   const [paintShape, setPaintShape] = useState<RegionShape>("polygon");
-  const [lintelShape, setLintelShape] = useState<RegionShape>("rect");
+  const [lintelShape, setLintelShape] = useState<RegionShape>("polygon");
 
   const workspaceRef = useRef<HTMLDivElement>(null);
   const updater = useAppUpdater(isNative);
@@ -193,6 +193,9 @@ export default function App() {
         onToggleRegion={() => {
           if (drawingRegion) {
             docs.cancelRegion();
+          } else if (tab === "excel") {
+            lintel.arm();
+            docs.startRegion("lintel");
           } else {
             docs.startRegion(tab === "wall" || tab === "paint" ? tab : "beam");
           }
@@ -421,13 +424,14 @@ export default function App() {
                 lintelScan={lintel}
                 lintelShape={lintelShape}
                 selectingLintel={drawingRegion && active?.regionTarget === "lintel"}
+                hasLintelRegion={active?.regionTarget === "lintel" && regionClosed}
                 onSelectLintelRegion={(shape) => {
                   setLintelShape(shape);
                   lintel.arm();
                   docs.startRegion("lintel");
                 }}
-                onLintelShapeChange={setLintelShape}
                 onCancelRegion={docs.cancelRegion}
+                onClearRegion={docs.clearRegion}
               />
             )}
           </InspectorDock>

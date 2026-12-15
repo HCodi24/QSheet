@@ -1,6 +1,8 @@
 import { Eye, EyeOff, Layers } from "lucide-react";
 import type { DwgPayload } from "../types";
 
+const XREF_STATE = { bound: "Gắn sẵn", loaded: "Đã nạp", missing: "Thiếu" } as const;
+
 interface DwgLayerPanelProps {
   dwgData: DwgPayload | null;
   hiddenLayers: Set<number>;
@@ -90,12 +92,38 @@ export function DwgLayerPanel({
           })}
         </div>
 
-        {dwgData.missing.length > 0 && (
-          <p className="mt-3 text-xs text-amber-600 dark:text-amber-400">
-            Thiếu xref: {dwgData.missing.join(", ")}
-          </p>
-        )}
       </div>
+
+      {!!dwgData.xrefs?.length && (
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-3.5">
+          <h2 className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-2">
+            Bản vẽ tham chiếu (Xref)
+            <span className="ml-1.5 font-mono font-normal text-slate-400">{dwgData.xrefs.length}</span>
+          </h2>
+          <div className="space-y-1 max-h-[260px] overflow-y-auto pr-1">
+            {dwgData.xrefs.map((x) => (
+              <div
+                key={x.name}
+                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs bg-slate-50 dark:bg-slate-800/80"
+              >
+                <span className="font-mono truncate" title={x.name}>
+                  {x.name}
+                  {x.count > 1 && <span className="text-slate-400"> ×{x.count}</span>}
+                </span>
+                <span
+                  className={`shrink-0 font-medium ${
+                    x.state === "missing"
+                      ? "text-amber-600 dark:text-amber-400"
+                      : "text-emerald-600 dark:text-emerald-400"
+                  }`}
+                >
+                  {XREF_STATE[x.state]}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
