@@ -1,3 +1,4 @@
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   isTauriRuntime,
@@ -102,6 +103,26 @@ export default function App() {
     if (paths.length === 0) return;
     await docs.openDrawingPaths(paths);
   }, [docs.openDrawingPaths]);
+
+  useEffect(() => {
+    if (!isNative) return;
+
+    let disposed = false;
+    const listener = getCurrentWebview()
+      .onDragDropEvent(({ payload }) => {
+        if (disposed || payload.type !== "drop") return;
+        const paths = payload.paths.filter((path) => /\.(pdf|dwg)$/i.test(path));
+        if (paths.length > 0) void docs.openDrawingPaths(paths);
+      })
+      .catch((error) => console.error("Không đăng ký được sự kiện thả bản vẽ", error));
+
+    return () => {
+      disposed = true;
+      void listener
+        .then((unlisten) => unlisten?.())
+        .catch((error) => console.error("Không hủy được sự kiện thả bản vẽ", error));
+    };
+  }, [isNative, docs.openDrawingPaths]);
 
   const handleLoadDemo = useCallback(async () => {
     await docs.openPdfPaths(["DEMO://KET_CAU_TANG_02_12.pdf"]);
