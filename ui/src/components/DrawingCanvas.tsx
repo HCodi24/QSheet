@@ -53,6 +53,7 @@ interface DrawingCanvasProps {
   picking: boolean;
   onPickPoint: (point: Spot) => void;
   painted: PaintedWalls | null;
+  paintVisible: boolean;
   paintColours: Record<number, string>;
   regionPoints: Spot[];
   regionClosed: boolean;
@@ -88,6 +89,7 @@ export function DrawingCanvas({
   picking,
   onPickPoint,
   painted,
+  paintVisible,
   paintColours,
   regionPoints,
   regionClosed,
@@ -587,7 +589,7 @@ export function DrawingCanvas({
       if (!ctx || !pageRect) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      if (doc.kind === "dwg" && doc.data.painted?.length) {
+      if (doc.kind === "dwg" && !painted && doc.data.painted?.length) {
         const { scale, ox, oy } = dwgTransform(doc.data.bounds, cw, ch);
         ctx.save();
         ctx.globalAlpha = 0.6;
@@ -604,7 +606,7 @@ export function DrawingCanvas({
         ctx.restore();
       }
 
-      if (painted && doc.kind === "dwg") {
+      if (painted && paintVisible && doc.kind === "dwg") {
         const { scale, ox, oy } = dwgTransform(doc.data.bounds, cw, ch);
         ctx.save();
         ctx.globalAlpha = 0.6;
@@ -684,7 +686,7 @@ export function DrawingCanvas({
     const ro = new ResizeObserver(render);
     ro.observe(container);
     return () => ro.disconnect();
-  }, [doc, imageReady, zoom, pan, drawingRegion, rectRegion, regionPoints, regionClosed, cursorFrac, hoverSnap, painted, paintColours, hiddenLayers]);
+  }, [doc, imageReady, zoom, pan, drawingRegion, rectRegion, regionPoints, regionClosed, cursorFrac, hoverSnap, painted, paintVisible, paintColours, hiddenLayers]);
 
   function toPageFraction(clientX: number, clientY: number): { frac: Spot; px: { x: number; y: number }; pageRect: { x: number; y: number; w: number; h: number } } | null {
     const container = containerRef.current;

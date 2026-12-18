@@ -204,7 +204,7 @@ pub fn read_with(path: &Path, xref_folders: &[PathBuf]) -> Result<Drawing, Strin
         if !name.starts_with(PAINT_LAYER) {
             continue;
         }
-        if let Some(acadrust::types::Color::Rgb { r, g, b }) = document.layers.get(name).map(|l| l.color) {
+        if let Some((r, g, b)) = document.layers.get(name).and_then(|l| l.color.rgb()) {
             out.paint.push((index as u16, [r, g, b]));
         }
     }
@@ -262,6 +262,41 @@ mod tests {
         let segments = [line(1000.0, 500.0), line(0.0, 200.0), line(10.0, 0.1)];
         let seen: Vec<f32> = visible(&segments, [-50.0, -50.0, 300.0, 50.0], 1.0, 10).map(|s| s.from[0]).collect();
         assert_eq!(seen, [0.0]);
+    }
+
+    #[test]
+    fn paint_layer_with_aci_colour_is_recognised_as_saved_paint() {
+        use acadrust::entities::{Line, Solid};
+        use acadrust::tables::Layer;
+        use acadrust::types::{Color, Vector3};
+        use acadrust::{CadDocument, DwgWriter, EntityType};
+
+        let dir = std::env::temp_dir().join(format!("qsheet-paint-aci-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("aci.dwg");
+
+        let mut plan = CadDocument::new();
+        let line = Line::from_points(Vector3::new(0.0, 0.0, 0.0), Vector3::new(1000.0, 0.0, 0.0));
+        plan.add_entity(EntityType::Line(line)).unwrap();
+
+        let layer_name = format!("{PAINT_LAYER}100");
+        plan.layers.add(Layer::with_color(layer_name.clone(), Color::Index(1))).unwrap();
+        let mut solid = Solid::new(
+            Vector3::new(0.0, 0.0, 0.0),
+            Vector3::new(100.0, 0.0, 0.0),
+            Vector3::new(0.0, 100.0, 0.0),
+            Vector3::new(100.0, 100.0, 0.0),
+        );
+        solid.common.layer = layer_name;
+        plan.add_entity(EntityType::Solid(solid)).unwrap();
+        DwgWriter::write_to_file(&file, &plan).unwrap();
+
+        let drawing = read(&file).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(drawing.paint.len(), 1);
+        assert_eq!(drawing.paint[0].1, [255, 0, 0]);
+        assert!(pack_fills(&drawing).is_empty());
     }
 
     /// `TEST_DWG=path cargo test reads_real_drawing -- --ignored --nocapture`

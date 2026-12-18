@@ -252,9 +252,13 @@ export function useDocumentTabs(
   /** Reads a saved-over drawing again, in any tab showing it, keeping the view. */
   const reloadDwg = useCallback(
     async (path: string) => {
-      const open = tabsRef.current.filter((t) => t.doc.kind === "dwg" && t.doc.data.path === path);
+      const target = normalizePath(path);
+      const open = tabsRef.current.filter(
+        (t) => t.doc.kind === "dwg" && normalizePath(t.doc.data.path) === target
+      );
       if (open.length === 0) return;
-      const data = await readDwgFile(path);
+      const canonical = open[0].doc.kind === "dwg" ? open[0].doc.data.path : path;
+      const data = await readDwgFile(canonical);
       for (const { id } of open) updateTab(id, (t) => ({ ...t, doc: { kind: "dwg", data } }));
     },
     [updateTab]

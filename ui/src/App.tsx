@@ -177,7 +177,13 @@ export default function App() {
     }
   };
 
-  const paint = usePaint(doc, regionClosed ? regionPoints : EMPTY_POINTS, docs.reloadDwg);
+  const paintRegion =
+    active?.regionTarget === "paint" && regionClosed ? regionPoints : EMPTY_POINTS;
+  const paint = usePaint(doc, paintRegion, docs.reloadDwg, docs.cancelRegion);
+
+  useEffect(() => {
+    if (tab !== "paint") paint.cancelPicking();
+  }, [tab, paint.cancelPicking]);
   const openPdfs = useMemo<PdfInfo[]>(
     () =>
       docs.tabs.flatMap((t) => (t.doc.kind === "pdf" ? [t.doc.info] : [])),
@@ -227,9 +233,11 @@ export default function App() {
           if (drawingRegion) {
             docs.cancelRegion();
           } else if (tab === "excel") {
+            paint.cancelPicking();
             lintel.arm();
             docs.startRegion("lintel");
           } else {
+            paint.cancelPicking();
             docs.startRegion(tab === "wall" || tab === "paint" ? tab : "beam");
           }
         }}
@@ -333,7 +341,8 @@ export default function App() {
                   ? lintel.pickAt
                   : paint.pickAt
               }
-              painted={paint.visible ? paint.result : null}
+              painted={paint.result}
+              paintVisible={paint.visible}
               paintColours={paint.colours}
               regionPoints={regionPoints}
               regionClosed={regionClosed}
@@ -436,11 +445,12 @@ export default function App() {
             {tab === "paint" && (
               <PaintPanel
                 hasDwg={doc.kind === "dwg"}
-                selecting={drawingRegion}
-                hasRegion={regionClosed}
+                selecting={drawingRegion && active?.regionTarget === "paint"}
+                hasRegion={regionClosed && active?.regionTarget === "paint"}
                 shape={paintShape}
                 paint={paint}
                 onSelectRegion={(shape) => {
+                  paint.cancelPicking();
                   setPaintShape(shape);
                   docs.startRegion("paint");
                 }}
