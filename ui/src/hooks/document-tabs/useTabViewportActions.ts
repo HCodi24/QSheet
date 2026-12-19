@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { renderPdfPage } from "../../api";
-import type { RegionTarget, Spot } from "../../types";
+import type { RegionShape, RegionTarget, Spot } from "../../types";
 import type { PanPoint, TabStoreContext } from "./types";
 
 export function useTabViewportActions(
@@ -98,12 +98,13 @@ export function useTabViewportActions(
   }, [activeTabIdRef, clearRegionForTab]);
 
   const startRegion = useCallback(
-    (target: RegionTarget) => {
+    (target: RegionTarget, paintShape?: RegionShape) => {
       const tabId = activeTabIdRef.current;
       if (!tabId) return;
       updateTab(tabId, (t) => ({
         ...t,
         regionTarget: target,
+        paintShape: paintShape ?? t.paintShape,
         regionPoints: [],
         regionClosed: false,
         drawingRegion: true,
@@ -136,12 +137,8 @@ export function useTabViewportActions(
   const cancelRegion = useCallback(() => {
     const tabId = activeTabIdRef.current;
     if (!tabId) return;
-    updateTab(tabId, (t) => ({
-      ...t,
-      drawingRegion: false,
-      regionPoints: [],
-    }));
-  }, [activeTabIdRef, updateTab]);
+    clearRegionForTab(tabId);
+  }, [activeTabIdRef, clearRegionForTab]);
 
   const setHighlightSpot = useCallback(
     (spot: { spot: Spot; label: string } | null) => {

@@ -38,6 +38,7 @@ export function PaintWallSteps({ paint, hasRegion }: { paint: Paint; hasRegion: 
       {picking && <p className={NOTE}>Bấm vào một mảng gạch của tường trên bản vẽ.</p>}
 
       <h4 className={HEADING}>Màu theo bề rộng</h4>
+      <p className={NOTE}>Đổi màu áp dụng cho cả các mảng cùng bề rộng đã tô trong phiên này.</p>
       <div className="flex gap-4">
         {[100, 200].map((width) => (
           <label key={width} className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200">
@@ -55,6 +56,7 @@ export function PaintWallSteps({ paint, hasRegion }: { paint: Paint; hasRegion: 
       <button type="button" className={SOLID} disabled={!hasRegion || !symbols.length || busy} onClick={paint.paintRegion}>
         {busy ? "Đang xử lý…" : "Tô trong vùng"}
       </button>
+      {hasRegion && <p className={NOTE}>Mảng tường chạm vùng khoanh có thể được tô cả phần bên ngoài.</p>}
 
       {result && (
         <>

@@ -3,7 +3,7 @@ import { exportPaintedDwg, paintDwgWalls, pickDwgSymbol, saveFileCopy } from "..
 import type { ActiveDoc, PaintedWalls, PaintLayerExport, PaintSymbol, Spot } from "../types";
 import { normalizePath } from "./document-tabs/types";
 import { overlayPaint } from "./paintGeometry";
-import { appendPaint, hasUnsavedPaint, movePaintHistory, type PaintHistory } from "./paintHistory";
+import { appendPaint, hasUnsavedPaint, movePaintHistory, type PaintHistory, type PaintStep } from "./paintHistory";
 
 const EMPTY_SYMBOLS: PaintSymbol[] = [];
 const EMPTY_PAINT: PaintedWalls = { walls: [], other: 0 };
@@ -46,16 +46,18 @@ export function usePaint(
   onPainted?: () => void
 ) {
   const [symbolsByPath, setSymbolsByPath] = useState<Record<string, PaintSymbol[]>>({});
-  const [coloursByPath, setColoursByPath] = useState<Record<string, Record<number, string>>>({});
   const [histories, setHistories] = useState<Record<string, PaintHistory>>({});
   const inFlight = useRef(false);
   const [picking, setPicking] = useState(false);
-  const [visible, setVisible] = useState(true);
+  const [visibility, setVisibility] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const path = doc.kind === "dwg" ? doc.data.path : null;
   const pathKey = path ? normalizePath(path) : null;
-  const colours = (pathKey && coloursByPath[pathKey]) || DEFAULT_COLOURS;
+  const visible = pathKey ? visibility[pathKey] ?? true : true;
+  const setVisible = (next: boolean) => {
+    if (pathKey) setVisibility((all) => ({ ...all, [pathKey]: next }));
+  };
   const symbols = pathKey ? symbolsByPath[pathKey] ?? EMPTY_SYMBOLS : EMPTY_SYMBOLS;
   const base = useMemo<PaintedWalls>(() => {
     if (doc.kind !== "dwg" || !doc.data.painted?.length) return EMPTY_PAINT;
@@ -73,18 +75,20 @@ export function usePaint(
     };
   }, [doc]);
   const history = pathKey ? histories[pathKey] : undefined;
-  const snapshot = history?.steps[history.index] ?? base;
-  const result = history || base.walls.length ? snapshot : null;
-  const palette = `${colours[100]}/${colours[200]}`;
-  const dirty = !!history && hasUnsavedPaint(history, palette);
+  const initial = { snapshot: base, colours: DEFAULT_COLOURS };
+  const current = history?.steps[history.index] ?? initial;
+  const { snapshot, colours } = current;
+  const dirty = !!history && hasUnsavedPaint(history);
+  const result = dirty || snapshot.walls.length ? snapshot : null;
+  const dirtyPaths = useMemo(() => new Set(Object.keys(histories).filter((key) => hasUnsavedPaint(histories[key]))), [histories]);
   const canUndo = !!history && history.index > 0;
   const canRedo = !!history && history.index + 1 < history.steps.length;
 
-  function record(next: PaintedWalls) {
+  function record(next: PaintStep) {
     if (!pathKey) return;
     setHistories((all) => {
-      const current = all[pathKey] ?? { steps: [base], index: 0 };
-      return { ...all, [pathKey]: appendPaint(current, next) };
+      const previous = all[pathKey] ?? { steps: [initial], index: 0 };
+      return { ...all, [pathKey]: appendPaint(previous, next) };
     });
   }
 
@@ -121,13 +125,13 @@ export function usePaint(
     return () => window.removeEventListener("keydown", onKey);
   }, [picking]);
 
-  async function run(task: () => Promise<void>) {
+  async function run<T>(task: () => Promise<T>): Promise<T | undefined> {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setMessage(null);
     try {
-      await task();
+      return await task();
     } catch (error) {
       setMessage(String(error));
     } finally {
@@ -136,11 +140,42 @@ export function usePaint(
     }
   }
 
+  async function saveInPlace(file: string, step: PaintStep) {
+    const saved = await exportPaintedDwg(file, exportLayers(step.snapshot, step.colours), false);
+    if (!saved) return false;
+    const key = normalizePath(file);
+    setHistories((all) => {
+      const previous = all[key];
+      return previous ? { ...all, [key]: { ...previous, saved: step } } : all;
+    });
+    await reload(saved.output);
+    return true;
+  }
+
   return {
     symbols,
     colours,
     result,
     dirty,
+    dirtyPaths,
+    saveChanges: (files: string[]) => run(async () => {
+      for (const file of files) {
+        const previous = histories[normalizePath(file)];
+        if (previous && hasUnsavedPaint(previous)) {
+          const saved = await saveInPlace(file, previous.steps[previous.index]);
+          if (!saved) return false;
+        }
+      }
+      return true;
+    }),
+    discardChanges: (files: string[]) => {
+      const keys = files.map(normalizePath);
+      setHistories((all) => {
+        const next = { ...all };
+        for (const key of keys) delete next[key];
+        return next;
+      });
+    },
     canUndo,
     canRedo,
     undo: () => moveHistory(-1),
@@ -156,8 +191,8 @@ export function usePaint(
       setPicking((on) => !on);
     },
     setColour: (width: number, colour: string) => {
-      if (pathKey && !inFlight.current) {
-        setColoursByPath((all) => ({ ...all, [pathKey]: { ...(all[pathKey] ?? DEFAULT_COLOURS), [width]: colour } }));
+      if (!inFlight.current && colours[width] !== colour) {
+        record({ snapshot, colours: { ...colours, [width]: colour } });
       }
     },
     removeSymbol: (at: number) => {
@@ -194,17 +229,17 @@ export function usePaint(
         ]);
         const painted = await paintDwgWalls(doc.data.path, polygon, symbols);
         if (painted.walls.length) {
-          record(overlayPaint(snapshot, painted));
+          record({ ...current, snapshot: overlayPaint(snapshot, painted) });
+          setVisible(true);
+          onPainted?.();
         } else {
           setMessage(painted.other
-            ? `Không tô được. Có ${painted.other} mảng có bề rộng khác.`
-            : "Không tìm thấy mảng tường trong vùng này.");
+            ? `Có ${painted.other} mảng có bề rộng khác. Vùng khoanh vẫn được giữ.`
+            : "Vùng này chưa có tường khớp kí hiệu. Thêm hoặc kiểm tra kí hiệu rồi tô lại.");
         }
-        setVisible(true);
-        onPainted?.();
       }),
     clear: () => {
-      if (!inFlight.current && snapshot.walls.length) record(EMPTY_PAINT);
+      if (!inFlight.current && snapshot.walls.length) record({ ...current, snapshot: EMPTY_PAINT });
     },
     /** "Lưu" for whatever is open: the colouring if there is any, else a copy of the file. */
     save: (asNew = false) => {
@@ -212,19 +247,17 @@ export function usePaint(
       return run(async () => {
         if (!asNew && !dirty) return setMessage("Không có thay đổi mới để lưu.");
         const file = doc.kind === "dwg" ? doc.data.path : doc.info.path;
+        if (!asNew) {
+          if (await saveInPlace(file, current)) setMessage(`Đã lưu vào ${file}`);
+          return;
+        }
         if (!path || !pathKey || !result) {
           const output = await saveFileCopy(file);
           if (!output) return;
           return setMessage(`Đã lưu vào ${output}`);
         }
-        const saved = await exportPaintedDwg(path, exportLayers(result, colours), asNew);
+        const saved = await exportPaintedDwg(path, exportLayers(result, colours), true);
         if (!saved) return;
-        if (!asNew) {
-          setHistories((all) => {
-            const current = all[pathKey] ?? { steps: [base], index: 0 };
-            return { ...all, [pathKey]: { ...current, saved: { snapshot, palette } } };
-          });
-        }
         await reload(saved.output);
         setMessage(`Đã lưu vào ${saved.output}`);
       });

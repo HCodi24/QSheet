@@ -51,21 +51,39 @@ test("a diagonal cut over the spatial index preserves the union area", () => {
 test("undo restores the previous paint, redo restores the saved state, and new paint drops redo", () => {
   const a = paint(wall(100, rectangle(0, 0, 100, 100)));
   const b = overlayPaint(a, paint(wall(200, rectangle(50, 0, 200, 100))));
-  const palette = "red/blue";
-  const started = { steps: [paint()], index: 0 };
+  const colours = { 100: "red", 200: "blue" };
+  const step = (snapshot) => ({ snapshot, colours });
+  const started = { steps: [step(paint())], index: 0 };
+  const bStep = step(b);
   const history = {
-    ...appendPaint(appendPaint(started, a), b),
-    saved: { snapshot: b, palette },
+    ...appendPaint(appendPaint(started, step(a)), bStep),
+    saved: bStep,
   };
   const undone = movePaintHistory(history, -1);
-  equal(undone.steps[undone.index], a);
-  equal(hasUnsavedPaint(undone, palette), true);
+  equal(undone.steps[undone.index].snapshot, a);
+  equal(hasUnsavedPaint(undone), true);
   const redone = movePaintHistory(undone, 1);
-  equal(redone.steps[redone.index], b);
-  equal(hasUnsavedPaint(redone, palette), false);
-  const cleared = appendPaint(undone, paint());
+  equal(redone.steps[redone.index].snapshot, b);
+  equal(hasUnsavedPaint(redone), false);
+  const cleared = appendPaint(undone, step(paint()));
   equal(movePaintHistory(cleared, 1), cleared);
-  equal(hasUnsavedPaint(cleared, palette), true);
+  equal(hasUnsavedPaint(cleared), true);
   const restored = movePaintHistory(cleared, -1);
-  equal(restored.steps[restored.index], a);
+  equal(restored.steps[restored.index].snapshot, a);
+});
+
+test("recolouring existing session paint is undoable without repainting its geometry", () => {
+  const snapshot = paint(wall(100, rectangle(0, 0, 100, 100)));
+  const saved = { snapshot, colours: { 100: "red", 200: "blue" } };
+  const history = { steps: [saved], index: 0, saved };
+  const unused = appendPaint(history, { snapshot, colours: { 100: "red", 200: "purple" } });
+  equal(hasUnsavedPaint(unused), false);
+  const recoloured = appendPaint(history, { snapshot, colours: { 100: "green", 200: "blue" } });
+  equal(hasUnsavedPaint(recoloured), true);
+  const undone = movePaintHistory(recoloured, -1);
+  equal(undone.steps[undone.index].colours[100], "red");
+  equal(hasUnsavedPaint(undone), false);
+  const redone = movePaintHistory(undone, 1);
+  equal(redone.steps[redone.index].colours[100], "green");
+  equal(redone.steps[redone.index].snapshot, snapshot);
 });

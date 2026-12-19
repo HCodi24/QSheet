@@ -6,6 +6,7 @@ import type {
   ColumnMeta,
   ExportBeamResult,
   ExportDoorsResult,
+  RegionShape,
   RegionTarget,
   Spot,
   WallMeasureResult,
@@ -53,6 +54,7 @@ export interface DocumentTab {
   pan: PanPoint;
   drawingRegion: boolean;
   regionTarget: RegionTarget;
+  paintShape?: RegionShape;
   regionPoints: Spot[];
   regionClosed: boolean;
   highlightSpot: { spot: Spot; label: string } | null;

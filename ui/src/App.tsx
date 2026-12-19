@@ -1,4 +1,5 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   isTauriRuntime,
@@ -14,6 +15,7 @@ import { ExcelPanel } from "./components/ExcelPanel";
 import { InspectorDock, InspectorDragPill } from "./components/InspectorDock";
 import { LeftSidebar, type SidebarTab } from "./components/LeftSidebar";
 import { PaintPanel } from "./components/paint";
+import { PaintCloseDialog } from "./components/PaintCloseDialog";
 import { SettingsModal, type SettingsSection } from "./components/settings";
 import { TopBar } from "./components/TopBar";
 import { WallPanel } from "./components/WallPanel";
@@ -23,6 +25,7 @@ import {
   createEmptyWallState,
   useDocumentTabs,
 } from "./hooks/document-tabs";
+import { normalizePath } from "./hooks/document-tabs/types";
 import { useInspectorLayout } from "./hooks/useInspectorLayout";
 import { useLintelScan } from "./hooks/useLintelScan";
 import { usePaint } from "./hooks/usePaint";
@@ -49,7 +52,6 @@ export default function App() {
     localStorage.setItem("qsheet.autocadColours", on ? "1" : "0");
     setAutocadColours(on);
   };
-  const [paintShape, setPaintShape] = useState<RegionShape>("polygon");
   const [lintelShape, setLintelShape] = useState<RegionShape>("polygon");
 
   const workspaceRef = useRef<HTMLDivElement>(null);
@@ -66,25 +68,12 @@ export default function App() {
 
   const docs = useDocumentTabs(pdfLongSide, handleDocKindActivated);
   const active = docs.activeTab;
+  const paintShape = active?.paintShape ?? "polygon";
 
   // Sync dark mode class on root
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
   }, [dark]);
-
-  // Ctrl+W closes the active drawing tab (when modal is not open)
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (settingsOpen) return;
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "w") {
-        if (!docs.activeTabId) return;
-        e.preventDefault();
-        docs.closeTab(docs.activeTabId);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [settingsOpen, docs.activeTabId, docs.closeTab]);
 
   const handleOpenPdf = useCallback(async () => {
     const paths = await pickPdfFiles();
@@ -178,17 +167,94 @@ export default function App() {
   };
 
   const paintRegion =
-    active?.regionTarget === "paint" && regionClosed ? regionPoints : EMPTY_POINTS;
+    active?.regionTarget === "paint" && regionClosed && regionPoints.length >= 3 ? regionPoints : EMPTY_POINTS;
   const activeTabIdForPaint = active?.id ?? null;
   const paint = usePaint(
     doc,
     paintRegion,
     docs.reloadDwg,
-    docs.cancelRegion,
+    () => { if (drawingRegion) docs.cancelRegion(); },
     () => {
       if (activeTabIdForPaint) docs.clearRegionForTab(activeTabIdForPaint, paintRegion);
     }
   );
+
+  const [closeRequest, setCloseRequest] = useState<{ tabId?: string } | null>(null);
+  const [closing, setClosing] = useState(false);
+  const [closeError, setCloseError] = useState<string | null>(null);
+  const allowWindowClose = useRef(false);
+  const dirtyTabs = docs.tabs.filter((item) => item.kind === "dwg" && paint.dirtyPaths.has(normalizePath(item.path)));
+  const dirtyTabIds = new Set(dirtyTabs.map((item) => item.id));
+  const windowsNeedsGuard = dirtyTabs.length > 0 || paint.busy;
+  const guardWindowClose = useRef(windowsNeedsGuard);
+  guardWindowClose.current = windowsNeedsGuard;
+
+  useEffect(() => {
+    if (!isNative) return;
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    void getCurrentWindow().onCloseRequested((event) => {
+      if (allowWindowClose.current || !guardWindowClose.current) return;
+      event.preventDefault();
+      setCloseRequest((pending) => pending ?? {});
+    }).then((stop) => {
+      if (cancelled) stop();
+      else unlisten = stop;
+    });
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [isNative]);
+
+  useEffect(() => {
+    if (isNative || !windowsNeedsGuard) return;
+    const confirmLeave = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", confirmLeave);
+    return () => window.removeEventListener("beforeunload", confirmLeave);
+  }, [isNative, windowsNeedsGuard]);
+
+  function requestCloseTab(tabId: string) {
+    if (!paint.busy && !dirtyTabIds.has(tabId)) {
+      docs.closeTab(tabId);
+      return;
+    }
+    setCloseError(null);
+    setCloseRequest({ tabId });
+  }
+
+  const closingTabs = closeRequest?.tabId
+    ? dirtyTabs.filter((item) => item.id === closeRequest.tabId)
+    : dirtyTabs;
+
+  async function finishClose(save: boolean) {
+    if (!closeRequest || closing || paint.busy) return;
+    setClosing(true);
+    setCloseError(null);
+    const files = closingTabs.map((item) => item.path);
+    try {
+      if (save && !(await paint.saveChanges(files))) {
+        setCloseError("Chưa lưu được lớp tô. Bản vẽ vẫn mở để bạn thử lại.");
+        return;
+      }
+      if (closeRequest.tabId) {
+        if (!save) paint.discardChanges(files);
+        docs.closeTab(closeRequest.tabId);
+      } else {
+        allowWindowClose.current = true;
+        await getCurrentWindow().close();
+      }
+      setCloseRequest(null);
+    } catch (error) {
+      allowWindowClose.current = false;
+      setCloseError(String(error));
+    } finally {
+      setClosing(false);
+    }
+  }
 
   useEffect(() => {
     if (tab !== "paint") paint.cancelPicking();
@@ -211,7 +277,7 @@ export default function App() {
     lintel.loadFromWorkbook(resumed.workbookName, resumed.lintels, resumed.pilasters);
   }, [wallMasonry.resumedStep2, lintel.loadFromWorkbook]);
 
-  const historyAvailable = !settingsOpen && !loadingDoc;
+  const historyAvailable = !settingsOpen && !loadingDoc && !closeRequest;
   const canUndo = historyAvailable && (drawingRegion ? regionPoints.length > 0 : !paint.busy && paint.canUndo);
   const canRedo = historyAvailable && !drawingRegion && !paint.busy && paint.canRedo;
   const undo = drawingRegion ? docs.undoRegionPoint : paint.undo;
@@ -220,6 +286,11 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const key = e.key.toLowerCase();
+      if (key === "w" && !e.shiftKey && docs.activeTabId) {
+        e.preventDefault();
+        if (!settingsOpen && !closeRequest && !e.repeat) requestCloseTab(docs.activeTabId);
+        return;
+      }
       if (key === "z" || key === "y") {
         if (e.defaultPrevented ||
           (e.target instanceof HTMLElement && e.target.closest("input, textarea, select, [contenteditable]"))) return;
@@ -234,7 +305,7 @@ export default function App() {
       }
       if (key !== "s") return;
       e.preventDefault();
-      if (!settingsOpen && !e.repeat) paint.save(e.shiftKey);
+      if (!settingsOpen && !closeRequest && !e.repeat) paint.save(e.shiftKey);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -344,8 +415,9 @@ export default function App() {
             <DocumentTabBar
               tabs={docs.tabs}
               activeTabId={docs.activeTabId}
+              dirtyTabIds={dirtyTabIds}
               onSelectTab={docs.selectTab}
-              onCloseTab={docs.closeTab}
+              onCloseTab={requestCloseTab}
               onAddDrawing={handleAddDrawing}
             />
 
@@ -477,13 +549,12 @@ export default function App() {
               <PaintPanel
                 hasDwg={doc.kind === "dwg"}
                 selecting={drawingRegion && active?.regionTarget === "paint"}
-                hasRegion={regionClosed && active?.regionTarget === "paint"}
+                hasRegion={paintRegion.length >= 3}
                 shape={paintShape}
                 paint={paint}
                 onSelectRegion={(shape) => {
                   paint.cancelPicking();
-                  setPaintShape(shape);
-                  docs.startRegion("paint");
+                  docs.startRegion("paint", shape);
                 }}
                 onCancelRegion={docs.cancelRegion}
                 onClearRegion={docs.clearRegion}
@@ -515,6 +586,16 @@ export default function App() {
 
       <InspectorDragPill tab={tab} dockDrag={inspector.dockDrag} />
 
+      {closeRequest && (
+        <PaintCloseDialog
+          names={closingTabs.map((item) => item.name)}
+          busy={closing || paint.busy}
+          error={closeError && (paint.message ?? closeError)}
+          onCancel={() => { setCloseRequest(null); setCloseError(null); }}
+          onDiscard={() => void finishClose(false)}
+          onSave={() => void finishClose(true)}
+        />
+      )}
       <SettingsModal
         open={settingsOpen}
         section={settingsSection}

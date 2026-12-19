@@ -6,6 +6,7 @@ import { QSheetSpinner } from "./QSheetLoader";
 interface DocumentTabBarProps {
   tabs: DocumentTab[];
   activeTabId: string | null;
+  dirtyTabIds: ReadonlySet<string>;
   onSelectTab: (id: string) => void;
   onCloseTab: (id: string) => void;
   onAddDrawing: () => void;
@@ -17,6 +18,7 @@ const FOCUS_RING =
 export function DocumentTabBar({
   tabs,
   activeTabId,
+  dirtyTabIds,
   onSelectTab,
   onCloseTab,
   onAddDrawing,
@@ -47,6 +49,7 @@ export function DocumentTabBar({
         {tabs.map((item) => {
           const active = item.id === activeTabId;
           const isPdf = item.kind === "pdf";
+          const dirty = dirtyTabIds.has(item.id);
 
           return (
             <div
@@ -54,7 +57,7 @@ export function DocumentTabBar({
               role="tab"
               aria-selected={active}
               tabIndex={active ? 0 : -1}
-              title={item.path}
+              title={dirty ? `${item.path} · Chưa lưu lớp tô` : item.path}
               onClick={() => onSelectTab(item.id)}
               onAuxClick={(e) => {
                 if (e.button === 1) {
@@ -98,7 +101,9 @@ export function DocumentTabBar({
 
               <span className="flex-1 min-w-0 truncate text-xs leading-none">
                 {item.name}
+                {dirty && <span className="sr-only"> (chưa lưu lớp tô)</span>}
               </span>
+              {dirty && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-amber-500" />}
 
               {isPdf && item.doc.kind === "pdf" && item.doc.info.pageCount > 1 && (
                 <span className="text-[10px] font-mono tabular-nums text-slate-400 dark:text-slate-500 shrink-0">
