@@ -11,8 +11,9 @@ const NOTE = "text-xs text-slate-500 dark:text-slate-400 leading-relaxed";
 /** Steps after the region: which hatches are walls, their colours, then paint and save. */
 export function PaintWallSteps({ paint, hasRegion }: { paint: Paint; hasRegion: boolean }) {
   const { symbols, colours, result, picking, busy } = paint;
-  const count = (width: number) => result?.walls.filter((w) => w.width === width && !w.opening).length ?? 0;
-  const openings = result?.walls.filter((w) => w.opening).length ?? 0;
+  const sessionWalls = result?.walls.filter((wall) => !wall.saved) ?? [];
+  const count = (width: number) => sessionWalls.filter((w) => w.width === width && !w.opening).length;
+  const openings = sessionWalls.filter((w) => w.opening).length;
 
   return (
     <>
@@ -57,21 +58,23 @@ export function PaintWallSteps({ paint, hasRegion }: { paint: Paint; hasRegion: 
 
       {result && (
         <>
-          <p className={NOTE}>
-            Đã tô {count(100)} mảng 100, {count(200)} mảng 200 và {openings} ô cửa.
-            {result.other > 0 && ` Bỏ qua ${result.other} mảng có bề rộng khác.`}
-          </p>
+          {!!sessionWalls.length && (
+            <p className={NOTE}>
+              Đã tô {count(100)} mảng 100, {count(200)} mảng 200 và {openings} ô cửa.
+              {result.other > 0 && ` Lượt cuối bỏ qua ${result.other} mảng có bề rộng khác.`}
+            </p>
+          )}
           <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
             <input type="checkbox" checked={paint.visible} onChange={(e) => paint.setVisible(e.target.checked)} />
             Hiện lớp tô
           </label>
-          <button type="button" className={SOLID} disabled={busy || !result.walls.length} onClick={() => paint.save()}>
-            Lưu
+          <button type="button" className={SOLID} disabled={busy || !paint.dirty} onClick={() => paint.save()}>
+            {paint.dirty ? "Lưu thay đổi" : "Lưu"}
           </button>
-          <button type="button" className={PLAIN} disabled={busy || !result.walls.length} onClick={() => paint.save(true)}>
+          <button type="button" className={PLAIN} disabled={busy} onClick={() => paint.save(true)}>
             Lưu thành…
           </button>
-          <button type="button" className={PLAIN} onClick={paint.clear}>
+          <button type="button" className={PLAIN} disabled={busy || !result.walls.length} onClick={paint.clear}>
             Xoá lớp tô
           </button>
         </>

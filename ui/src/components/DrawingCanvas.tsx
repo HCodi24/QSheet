@@ -589,31 +589,25 @@ export function DrawingCanvas({
       if (!ctx || !pageRect) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      if (doc.kind === "dwg" && !painted && doc.data.painted?.length) {
-        const { scale, ox, oy } = dwgTransform(doc.data.bounds, cw, ch);
-        ctx.save();
-        ctx.globalAlpha = 0.6;
-        for (const saved of doc.data.painted) {
-          if (hiddenLayers.has(saved.layer)) continue;
-          ctx.fillStyle = saved.colour;
-          ctx.beginPath();
-          for (const quad of saved.quads) {
-            quad.forEach(([x, y], i) => ctx[i ? "lineTo" : "moveTo"](ox + x * scale, oy - y * scale));
-            ctx.closePath();
-          }
-          ctx.fill();
-        }
-        ctx.restore();
-      }
-
       if (painted && paintVisible && doc.kind === "dwg") {
+        const byColour = new Map<string, Spot[][]>();
+        for (const wall of painted.walls) {
+          if (wall.saved && hiddenLayers.has(doc.data.layers.indexOf(wall.saved.layer))) continue;
+          const colour = wall.saved?.colour ?? paintColours[wall.width];
+          let polygons = byColour.get(colour);
+          if (!polygons) {
+            polygons = [];
+            byColour.set(colour, polygons);
+          }
+          for (const quad of wall.quads) polygons.push(quad);
+        }
         const { scale, ox, oy } = dwgTransform(doc.data.bounds, cw, ch);
         ctx.save();
         ctx.globalAlpha = 0.6;
-        for (const wall of painted.walls) {
-          ctx.fillStyle = paintColours[wall.width];
+        for (const [colour, polygons] of byColour) {
+          ctx.fillStyle = colour;
           ctx.beginPath();
-          for (const quad of wall.quads) {
+          for (const quad of polygons) {
             quad.forEach(([x, y], i) => ctx[i ? "lineTo" : "moveTo"](ox + x * scale, oy - y * scale));
             ctx.closePath();
           }

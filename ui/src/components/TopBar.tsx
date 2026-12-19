@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -6,7 +6,9 @@ import {
   FileText,
   Maximize2,
   Pentagon,
+  Redo2,
   Save,
+  Undo2,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
@@ -28,6 +30,10 @@ interface TopBarProps {
   onFitView: () => void;
   onToggleRegion: () => void;
   onSave: () => void;
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
 }
 
 const FOCUS_RING =
@@ -36,6 +42,40 @@ const FOCUS_RING =
 const MOTION_COLORS = "transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]";
 
 const TRACK_ICON_BTN = `w-6 h-6 grid place-items-center rounded text-slate-600 dark:text-slate-300 hover:bg-white hover:text-slate-900 dark:hover:bg-slate-700/80 dark:hover:text-slate-100 disabled:opacity-35 cursor-pointer disabled:cursor-default ${MOTION_COLORS} ${FOCUS_RING}`;
+
+function HistoryButton({ label, shortcut, disabled, onClick, children }: {
+  label: string;
+  shortcut: string;
+  disabled: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  const shortcutId = useId();
+
+  return (
+    <div className="group relative">
+      <button
+        type="button"
+        className={TRACK_ICON_BTN}
+        disabled={disabled}
+        onClick={onClick}
+        aria-label={label}
+        aria-describedby={shortcutId}
+      >
+        {children}
+      </button>
+      <div
+        role="tooltip"
+        className="pointer-events-none absolute left-1/2 top-full mt-2 z-50 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-md border border-slate-900/10 bg-slate-900 px-2 py-1 text-xs font-medium text-slate-50 opacity-0 shadow-sm transition-opacity duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:opacity-100 group-focus-within:opacity-100 motion-reduce:transition-none dark:border-white/10 dark:bg-slate-800 dark:text-slate-100"
+      >
+        <span aria-hidden="true">{label}</span>
+        <kbd id={shortcutId} className="rounded border border-white/15 bg-white/10 px-1 py-0.5 font-mono text-[10px] leading-none text-slate-200">
+          {shortcut}
+        </kbd>
+      </div>
+    </div>
+  );
+}
 
 export function TopBar({
   doc,
@@ -52,6 +92,10 @@ export function TopBar({
   onFitView,
   onToggleRegion,
   onSave,
+  canUndo,
+  canRedo,
+  onUndo,
+  onRedo,
 }: TopBarProps) {
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
   const [pageDraft, setPageDraft] = useState(String(pageIndex + 1));
@@ -194,6 +238,15 @@ export function TopBar({
             <Save className="w-4 h-4" strokeWidth={1.5} />
           </button>
         )}
+
+        <div role="group" aria-label="Lịch sử thao tác" className="pointer-events-auto flex shrink-0 items-center gap-1">
+          <HistoryButton label="Hoàn tác" shortcut="Ctrl+Z" disabled={!canUndo} onClick={onUndo}>
+            <Undo2 aria-hidden="true" className="w-4 h-4" strokeWidth={1.5} />
+          </HistoryButton>
+          <HistoryButton label="Làm lại" shortcut="Ctrl+Y" disabled={!canRedo} onClick={onRedo}>
+            <Redo2 aria-hidden="true" className="w-4 h-4" strokeWidth={1.5} />
+          </HistoryButton>
+        </div>
 
         {activeName && (
           <div

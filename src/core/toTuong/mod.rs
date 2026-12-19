@@ -83,6 +83,31 @@ pub fn pick(drawing: &Drawing, point: [f32; 2]) -> Option<Symbol> {
         .map(|h| symbol(drawing, h))
 }
 
+/// A point strictly inside `loop_edges`, nudged inward from an edge's middle so loops that share
+/// an edge or corner do not produce boundary ambiguity in `dwg::inside`.
+fn interior_point(loop_edges: &[Edge]) -> [f32; 2] {
+    for &[a, b] in loop_edges {
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let len = dx.hypot(dy);
+        if len < 1e-3 {
+            continue;
+        }
+        let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+        let normal = [-dy / len, dx / len];
+        let step = (len * 0.05).clamp(1e-2, 0.5);
+        for eps in [step, 1e-2_f32] {
+            for sign in [1.0_f32, -1.0_f32] {
+                let candidate = [mid[0] + normal[0] * eps * sign, mid[1] + normal[1] * eps * sign];
+                if dwg::inside(candidate, loop_edges) {
+                    return candidate;
+                }
+            }
+        }
+    }
+    let [a, b] = loop_edges[0];
+    [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5]
+}
+
 /// Splits a hatch into its separate areas: each outline with the holes directly inside it.
 fn pieces(hatch: &HatchArea) -> Vec<Vec<Edge>> {
     let loops: Vec<&Vec<Edge>> = hatch.loops.iter().filter(|l| l.len() > 2).collect();
@@ -90,10 +115,8 @@ fn pieces(hatch: &HatchArea) -> Vec<Vec<Edge>> {
         .iter()
         .enumerate()
         .map(|(i, one)| {
-            // A point just off the first edge's middle, so shared corners do not confuse the test.
-            let [a, b] = one[0];
-            let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
-            (0..loops.len()).filter(|&j| j != i && dwg::inside(middle, loops[j])).collect()
+            let probe = interior_point(one);
+            (0..loops.len()).filter(|&j| j != i && dwg::inside(probe, loops[j])).collect()
         })
         .collect();
     (0..loops.len())
@@ -164,7 +187,7 @@ fn is_slim(edges: &[Edge]) -> bool {
 
 pub fn width_class(thickness: f32) -> Option<u32> {
     match thickness {
-        t if (70.0..=150.0).contains(&t) => Some(100),
+        t if (45.0..=150.0).contains(&t) => Some(100),
         t if (170.0..=260.0).contains(&t) => Some(200),
         _ => None,
     }
@@ -272,14 +295,14 @@ fn split(area: &[Edge]) -> Option<Vec<(u32, Vec<[[f32; 2]; 4]>)>> {
         })
         .collect();
 
-    // The length of the unbroken run of inside cells through each cell, along one axis.
-    let run = |outer: usize, inner: usize, at: &[f32], index: &dyn Fn(usize, usize) -> usize| {
+    // The length of the unbroken run of masked cells through each cell, along one axis.
+    let run = |mask: &[bool], outer: usize, inner: usize, at: &[f32], index: &dyn Fn(usize, usize) -> usize| {
         let mut length = vec![0.0_f32; columns * rows];
         for o in 0..outer {
             let mut i = 0;
             while i < inner {
                 let start = i;
-                while i < inner && cells[index(o, i)] {
+                while i < inner && mask[index(o, i)] {
                     i += 1;
                 }
                 for k in start..i {
@@ -290,14 +313,68 @@ fn split(area: &[Edge]) -> Option<Vec<(u32, Vec<[[f32; 2]; 4]>)>> {
         }
         length
     };
-    let along = run(rows, columns, &us, &|r, c| r * columns + c);
-    let across = run(columns, rows, &vs, &|c, r| r * columns + c);
+    let along = run(&cells, rows, columns, &us, &|r, c| r * columns + c);
+    let across = run(&cells, columns, rows, &vs, &|c, r| r * columns + c);
     let mut width: Vec<u32> = (0..cells.len())
         .map(|i| if cells[i] { width_class(along[i].min(across[i])).unwrap_or(0) } else { 0 })
         .collect();
-    // Crossings: long both ways, so borrow from the neighbours until nothing changes.
-    let junction: Vec<usize> =
-        (0..cells.len()).filter(|&i| cells[i] && along[i].min(across[i]) > 260.0).collect();
+    // Mark cells lying on the straight continuation of an initial 200 mm wall (stopping at 100 walls),
+    // so a 100 mm protrusion tucked beside a 200 wall corner isn't swallowed as a 200 junction.
+    let mut on_200 = vec![false; cells.len()];
+    let mut mark_200 =
+        |outer: usize, inner: usize, thickness_axis: &[f32], index: &dyn Fn(usize, usize) -> usize| {
+            for o in 0..outer {
+                let mut i = 0;
+                while i < inner {
+                    let start = i;
+                    let mut has_200 = false;
+                    while i < inner {
+                        let idx = index(o, i);
+                        if !cells[idx] || width[idx] == 100 {
+                            break;
+                        }
+                        if width[idx] == 200 && width_class(thickness_axis[idx]) == Some(200) {
+                            has_200 = true;
+                        }
+                        i += 1;
+                    }
+                    if has_200 {
+                        for k in start..i {
+                            on_200[index(o, k)] = true;
+                        }
+                    }
+                    i += 1;
+                }
+            }
+        };
+    mark_200(rows, columns, &across, &|r, c| r * columns + c);
+    mark_200(columns, rows, &along, &|c, r| r * columns + c);
+
+    let residual: Vec<bool> = (0..cells.len()).map(|i| cells[i] && !on_200[i]).collect();
+    let res_along = run(&residual, rows, columns, &us, &|r, c| r * columns + c);
+    let res_across = run(&residual, columns, rows, &vs, &|c, r| r * columns + c);
+    for i in 0..cells.len() {
+        if cells[i] && width[i] == 0 && along[i].min(across[i]) > 150.0 {
+            if on_200[i] {
+                width[i] = 200;
+            } else if residual[i] {
+                let (c, r) = (i % columns, i / columns);
+                let cell_area = (us[c + 1] - us[c]) * (vs[r + 1] - vs[r]);
+                let res_thickness = res_along[i].min(res_across[i]);
+                if covered[i] > 0.75 * cell_area
+                    && res_thickness >= 70.0
+                    && width_class(res_thickness) == Some(100)
+                {
+                    width[i] = 100;
+                }
+            }
+        }
+    }
+    // Crossings and 150–170 mm transitions: wider than a 100 wall without matching 200,
+    // so borrow from adjacent wall cells until nothing changes.
+    let junction: Vec<usize> = (0..cells.len())
+        .filter(|&i| cells[i] && width[i] == 0 && along[i].min(across[i]) > 150.0)
+        .collect();
     loop {
         let found: Vec<(usize, u32)> = junction
             .iter()
@@ -324,35 +401,73 @@ fn split(area: &[Edge]) -> Option<Vec<(u32, Vec<[[f32; 2]; 4]>)>> {
 
     narrow_corners(&mut width, &us, &vs);
 
-    let quads = |wanted: u32| {
-        // Rectangles as (first column, past column, first row, past row), grown row by row.
-        let mut blocks: Vec<(usize, usize, usize, usize)> = Vec::new();
-        for r in 0..rows {
-            let mut c = 0;
-            while c < columns {
-                let start = c;
-                while c < columns && width[r * columns + c] == wanted {
-                    c += 1;
-                }
-                if c == start {
-                    c += 1;
-                    continue;
-                }
-                match blocks.iter_mut().find(|b| b.0 == start && b.1 == c && b.3 == r) {
-                    Some(block) => block.3 += 1,
-                    None => blocks.push((start, c, r, r + 1)),
+    let mut parts: Vec<(u32, Vec<[[f32; 2]; 4]>)> = Vec::new();
+    let mut visited = vec![false; width.len()];
+    for start in 0..width.len() {
+        let wanted = width[start];
+        if wanted == 0 || visited[start] {
+            continue;
+        }
+        visited[start] = true;
+        let mut component = vec![start];
+        let mut head = 0;
+        while let Some(&i) = component.get(head) {
+            head += 1;
+            let (c, r) = (i % columns, i / columns);
+            let beside = [
+                (c > 0).then(|| i - 1),
+                (c + 1 < columns).then(|| i + 1),
+                (r > 0).then(|| i - columns),
+                (r + 1 < rows).then(|| i + columns),
+            ];
+            for j in beside.into_iter().flatten() {
+                if !visited[j] && width[j] == wanted {
+                    visited[j] = true;
+                    component.push(j);
                 }
             }
         }
-        blocks
+        // Rectangles as (first column, past column, first row, past row), grown row by row.
+        component.sort_unstable();
+        let mut blocks: Vec<(usize, usize, usize, usize)> = Vec::new();
+        let mut idx = 0;
+        while idx < component.len() {
+            let r = component[idx] / columns;
+            let c_start = component[idx] % columns;
+            let mut c_end = c_start + 1;
+            idx += 1;
+            while idx < component.len()
+                && component[idx] / columns == r
+                && component[idx] % columns == c_end
+            {
+                c_end += 1;
+                idx += 1;
+            }
+            match blocks.iter_mut().find(|b| b.0 == c_start && b.1 == c_end && b.3 == r) {
+                Some(block) => block.3 += 1,
+                None => blocks.push((c_start, c_end, r, r + 1)),
+            }
+        }
+        let comp_quads: Vec<[[f32; 2]; 4]> = blocks
             .into_iter()
             .flat_map(|(c0, c1, r0, r1)| in_row[r0..r1].iter().flatten().map(move |slab| (c0, c1, slab)))
             .map(|(c0, c1, slab)| clip(slab, us[c0], us[c1]))
             .filter(|[p, q, t, u]| q[0] - p[0] + t[0] - u[0] > 1.0 && t[1] - p[1] > 0.1)
             .map(|quad| quad.map(|[u, v]| back(u, v)))
-            .collect::<Vec<_>>()
+            .collect();
+        if !comp_quads.is_empty() {
+            parts.push((wanted, comp_quads));
+        }
+    }
+    Some(parts)
+}
+
+fn fallback_parts(area: &[Edge]) -> Vec<(u32, Vec<[[f32; 2]; 4]>)> {
+    let Some(width) = thickness(area).and_then(width_class) else {
+        return Vec::new();
     };
-    Some([100, 200].into_iter().map(|w| (w, quads(w))).filter(|(_, q)| !q.is_empty()).collect())
+    let quads = dwg::fill(area);
+    if quads.is_empty() { Vec::new() } else { vec![(width, quads)] }
 }
 
 /// The walls marked by `symbols` that reach into `region` (drawing coordinates).
@@ -370,12 +485,7 @@ pub fn paint(drawing: &Drawing, region: &[[f32; 2]], symbols: &[Symbol]) -> Pain
                 continue;
             }
             // shortcut: slanted or curved outlines get one width for the whole piece.
-            let parts = split(&area).unwrap_or_else(|| {
-                thickness(&area)
-                    .and_then(width_class)
-                    .map(|width| vec![(width, dwg::fill(&area))])
-                    .unwrap_or_default()
-            });
+            let parts = split(&area).unwrap_or_else(|| fallback_parts(&area));
             if parts.is_empty() {
                 painted.other += 1;
                 continue;
@@ -797,12 +907,7 @@ pub fn scan_tagged_walls_with_columns(
             if !surrounds && dwg::within(&outline, region).next().is_none() {
                 continue;
             }
-            let parts = split(&area).unwrap_or_else(|| {
-                thickness(&area)
-                    .and_then(width_class)
-                    .map(|width| vec![(width, dwg::fill(&area))])
-                    .unwrap_or_default()
-            });
+            let parts = split(&area).unwrap_or_else(|| fallback_parts(&area));
             if parts.is_empty() {
                 continue;
             }
@@ -1052,5 +1157,191 @@ mod tests {
             summary,
             vec![("TNN".into(), 200), ("TNT".into(), 100), ("TVS".into(), 100)]
         );
+    }
+
+    #[test]
+    fn transition_collar_between_150_and_170_is_not_left_unpainted() {
+        // A 200 wall stepping down to a 100 wall via a 160 mm thick collar (150..170 dead zone).
+        let area = outline(&[
+            [0.0, 0.0],
+            [1000.0, 0.0],
+            [1000.0, 40.0],
+            [1400.0, 40.0],
+            [1400.0, 100.0],
+            [2400.0, 100.0],
+            [2400.0, 200.0],
+            [0.0, 200.0],
+        ]);
+        let parts = split(&area).unwrap();
+        let total = surface(&parts, 100) + surface(&parts, 200);
+        // Full polygon area: 1000*200 + 400*160 + 1000*100 = 364_000.
+        assert!((total - 364_000.0).abs() < 100.0, "total painted area was {total}");
+    }
+
+    #[test]
+    fn oversized_slanted_hatch_fallback_does_not_emit_empty_wall() {
+        // Curved ring (> 4000 edges, 100 mm thick) so split returns None (>20% slanted),
+        // forcing fallback_parts where dwg::fill returns empty (> MAX_HATCH_EDGES).
+        let n = 2100usize;
+        let circle = |r: f32| {
+            let pts: Vec<[f32; 2]> = (0..n)
+                .map(|i| {
+                    let a = std::f32::consts::TAU * i as f32 / n as f32;
+                    [r * a.cos(), r * a.sin()]
+                })
+                .collect();
+            outline(&pts)
+        };
+        let drawing = Drawing {
+            paint: Vec::new(),
+            hatches: vec![HatchArea {
+                layer: 0,
+                pattern: "ANSI31".into(),
+                loops: vec![circle(2000.0), circle(1900.0)],
+            }],
+            segments: Vec::new(),
+            labels: Vec::new(),
+            fills: Vec::new(),
+            layers: vec!["TUONG".into()],
+            bounds: [0.0; 4],
+            skipped: 0,
+            truncated: false,
+            missing: Vec::new(),
+            xrefs: Vec::new(),
+            layer_colours: Vec::new(),
+        };
+        let region = [[-3000.0, -3000.0], [3000.0, -3000.0], [3000.0, 3000.0], [-3000.0, 3000.0]];
+        let sym = Symbol { layer: "TUONG".into(), pattern: "ANSI31".into() };
+        let painted = paint(&drawing, &region, &[sym]);
+        assert!(painted.walls.iter().all(|w| !w.quads.is_empty()));
+        assert_eq!(painted.other, 1);
+    }
+
+    #[test]
+    fn hole_touching_top_edge_of_outer_loop_stays_a_hole() {
+        // Outer loop y in [0, 200], inner hole touching top edge y = 200 (first edge on y = 200).
+        let outer = outline(&[[0.0, 0.0], [1000.0, 0.0], [1000.0, 200.0], [0.0, 200.0]]);
+        let hole = outline(&[[400.0, 200.0], [600.0, 200.0], [600.0, 100.0], [400.0, 100.0]]);
+        let hatch = HatchArea { layer: 0, pattern: "ANSI31".into(), loops: vec![outer, hole] };
+        let grouped = pieces(&hatch);
+        assert_eq!(grouped.len(), 1, "hole touching outer top edge must stay grouped with outer loop");
+    }
+
+    #[test]
+    fn split_separates_disconnected_100_components_so_jamb_widens() {
+        // One connected hatch:
+        // - Vertical 200 wall at x in [0, 200], y in [0, 2000]
+        // - Branching 100 partition at x in [200, 1200], y in [0, 100] (far from door)
+        // - Short 100x200 jamb at x in [0, 100], y in [2000, 2200] (measures along=100, across=2200 -> 100)
+        //   touching a 200 door opening at x in [100, 1100], y in [2000, 2200].
+        let hatch_loop = outline(&[
+            [0.0, 0.0],
+            [1200.0, 0.0],
+            [1200.0, 100.0],
+            [200.0, 100.0],
+            [200.0, 2000.0],
+            [100.0, 2000.0],
+            [100.0, 2200.0],
+            [0.0, 2200.0],
+        ]);
+        let parts = split(&hatch_loop).unwrap();
+        let mut walls: Vec<Wall> = parts
+            .into_iter()
+            .map(|(width, quads)| Wall { width, opening: false, quads })
+            .collect();
+        walls.push(Wall {
+            width: 200,
+            opening: true,
+            quads: vec![[[100.0, 2000.0], [100.0, 2200.0], [1100.0, 2200.0], [1100.0, 2000.0]]],
+        });
+        openings::widen_jambs(&mut walls);
+        let area_of = |w: u32| -> f32 {
+            walls
+                .iter()
+                .filter(|wall| !wall.opening && wall.width == w)
+                .flat_map(|wall| &wall.quads)
+                .map(|q| {
+                    (0..4)
+                        .map(|i| q[i][0] * q[(i + 1) % 4][1] - q[(i + 1) % 4][0] * q[i][1])
+                        .sum::<f32>()
+                        .abs()
+                        / 2.0
+                })
+                .sum()
+        };
+        // Partition is 1000x100 = 100_000 (stays 100); vertical wall (200x2000 = 400_000) + jamb (100x200 = 20_000) = 420_000 (200).
+        assert!((area_of(100) - 100_000.0).abs() < 100.0, "100 area was {}", area_of(100));
+        assert!((area_of(200) - 420_000.0).abs() < 100.0, "200 area was {}", area_of(200));
+    }
+
+    #[test]
+    fn inner_corner_100_protrusion_next_to_200_l_corner_is_classified_as_100() {
+        // Matches real DWG corner above a 300 mm column:
+        // - Far-left 100 horizontal wall [0..200, 250..350] (adds extra grid line y=250)
+        // - Left vertical 200 wall [200..400, -500..350]
+        // - Horizontal 200 wall [400..2400, 150..350]
+        // - Right vertical 200 wall [2500..2700, 0..2000]
+        // - 100x150 protrusion tucked into the inner corner above the 300 column: [2400..2500, 0..150]
+        let area = outline(&[
+            [0.0, 350.0],
+            [2500.0, 350.0],
+            [2500.0, 2000.0],
+            [2700.0, 2000.0],
+            [2700.0, 0.0],
+            [2400.0, 0.0],
+            [2400.0, 150.0],
+            [400.0, 150.0],
+            [400.0, -500.0],
+            [200.0, -500.0],
+            [200.0, 250.0],
+            [0.0, 250.0],
+        ]);
+        let parts = split(&area).unwrap();
+        // 100 area = far-left 100 wall (200*100 = 20_000) + inner-corner 100x150 protrusion (15_000) = 35_000.
+        // 200 area = left vert (200*850 = 170_000) + horiz (2100*200 = 420_000) + right vert (200*2000 = 400_000) = 990_000.
+        assert!((surface(&parts, 100) - 35_000.0).abs() < 100.0, "100 area was {}", surface(&parts, 100));
+        assert!((surface(&parts, 200) - 990_000.0).abs() < 100.0, "200 area was {}", surface(&parts, 200));
+    }
+
+    #[test]
+    fn offset_200_wall_dogleg_and_inner_chamfer_stay_200() {
+        // 100 mm dog-leg jog in a 200 mm horizontal wall must stay 200 throughout.
+        let dogleg = outline(&[
+            [0.0, 0.0],
+            [1200.0, 0.0],
+            [1200.0, 100.0],
+            [2200.0, 100.0],
+            [2200.0, 300.0],
+            [1000.0, 300.0],
+            [1000.0, 200.0],
+            [0.0, 200.0],
+        ]);
+        let parts = split(&dogleg).unwrap();
+        assert_eq!(surface(&parts, 100), 0.0, "dogleg should have no 100 area");
+        assert!((surface(&parts, 200) - 460_000.0).abs() < 100.0, "200 area was {}", surface(&parts, 200));
+
+        // 200 L-corner with a 45° triangular inner haunch (100x100 triangle) must stay 200.
+        let haunch = outline(&[
+            [0.0, 200.0],
+            [900.0, 200.0],
+            [1000.0, 300.0],
+            [1000.0, 1200.0],
+            [1200.0, 1200.0],
+            [1200.0, 0.0],
+            [0.0, 0.0],
+        ]);
+        let parts = split(&haunch).unwrap();
+        assert_eq!(surface(&parts, 100), 0.0, "45-deg inner haunch should stay 200");
+        assert!((surface(&parts, 200) - 445_000.0).abs() < 100.0, "200 area was {}", surface(&parts, 200));
+    }
+
+    #[test]
+    fn thin_50mm_lining_wall_is_classified_as_100() {
+        let parts = split(&rectangle(0.0, 0.0, 50.0, 2000.0)).unwrap();
+        assert!((surface(&parts, 100) - 100_000.0).abs() < 10.0, "100 area was {}", surface(&parts, 100));
+        assert_eq!(surface(&parts, 200), 0.0);
+        // Very thin slivers (< 45 mm) remain excluded.
+        let sliver = split(&rectangle(0.0, 0.0, 30.0, 2000.0)).unwrap();
+        assert_eq!(surface(&sliver, 100), 0.0);
     }
 }

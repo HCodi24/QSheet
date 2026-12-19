@@ -79,16 +79,23 @@ export function useTabViewportActions(
     updateTab(tabId, (t) => ({ ...t, zoom: 1, pan: { x: 0, y: 0 } }));
   }, [activeTabIdRef, updateTab]);
 
+  const clearRegionForTab = useCallback(
+    (tabId: string, expectedPoints?: Spot[]) => {
+      updateTab(tabId, (t) => expectedPoints && t.regionPoints !== expectedPoints ? t : ({
+        ...t,
+        regionPoints: [],
+        regionClosed: false,
+        drawingRegion: false,
+      }));
+    },
+    [updateTab]
+  );
+
   const clearRegion = useCallback(() => {
     const tabId = activeTabIdRef.current;
     if (!tabId) return;
-    updateTab(tabId, (t) => ({
-      ...t,
-      regionPoints: [],
-      regionClosed: false,
-      drawingRegion: false,
-    }));
-  }, [activeTabIdRef, updateTab]);
+    clearRegionForTab(tabId);
+  }, [activeTabIdRef, clearRegionForTab]);
 
   const startRegion = useCallback(
     (target: RegionTarget) => {
@@ -171,6 +178,7 @@ export function useTabViewportActions(
     setPan,
     fitView,
     clearRegion,
+    clearRegionForTab,
     startRegion,
     addRegionPoint,
     undoRegionPoint,

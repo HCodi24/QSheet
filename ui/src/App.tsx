@@ -179,7 +179,16 @@ export default function App() {
 
   const paintRegion =
     active?.regionTarget === "paint" && regionClosed ? regionPoints : EMPTY_POINTS;
-  const paint = usePaint(doc, paintRegion, docs.reloadDwg, docs.cancelRegion);
+  const activeTabIdForPaint = active?.id ?? null;
+  const paint = usePaint(
+    doc,
+    paintRegion,
+    docs.reloadDwg,
+    docs.cancelRegion,
+    () => {
+      if (activeTabIdForPaint) docs.clearRegionForTab(activeTabIdForPaint, paintRegion);
+    }
+  );
 
   useEffect(() => {
     if (tab !== "paint") paint.cancelPicking();
@@ -202,10 +211,28 @@ export default function App() {
     lintel.loadFromWorkbook(resumed.workbookName, resumed.lintels, resumed.pilasters);
   }, [wallMasonry.resumedStep2, lintel.loadFromWorkbook]);
 
-  // Ctrl+S saves the open file, Ctrl+Shift+S under another name. The webview's own "save page" never helps.
+  const historyAvailable = !settingsOpen && !loadingDoc;
+  const canUndo = historyAvailable && (drawingRegion ? regionPoints.length > 0 : !paint.busy && paint.canUndo);
+  const canRedo = historyAvailable && !drawingRegion && !paint.busy && paint.canRedo;
+  const undo = drawingRegion ? docs.undoRegionPoint : paint.undo;
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== "s") return;
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key === "z" || key === "y") {
+        if (e.defaultPrevented ||
+          (e.target instanceof HTMLElement && e.target.closest("input, textarea, select, [contenteditable]"))) return;
+        const redo = key === "y" || e.shiftKey;
+        if (redo ? !canRedo : !canUndo) return;
+        e.preventDefault();
+        if (!e.repeat) {
+          if (redo) paint.redo();
+          else undo();
+        }
+        return;
+      }
+      if (key !== "s") return;
       e.preventDefault();
       if (!settingsOpen && !e.repeat) paint.save(e.shiftKey);
     };
@@ -225,6 +252,10 @@ export default function App() {
         onOpenPdf={handleOpenPdf}
         onOpenDwg={handleOpenDwg}
         onSave={() => paint.save()}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        onUndo={undo}
+        onRedo={paint.redo}
         onChangePage={docs.changePage}
         onZoomIn={() => docs.setZoom((z) => z * 1.25)}
         onZoomOut={() => docs.setZoom((z) => Math.max(1e-4, z / 1.25))}

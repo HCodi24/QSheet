@@ -50,21 +50,43 @@ impl Gap {
     }
 }
 
-/// Joins edges that carry straight on, so a wall end split in two still counts as one.
+/// Joins edges that carry straight on (including across each closed loop's closing corner),
+/// so a wall end split in two still counts as one.
 fn straightened(area: &[Edge]) -> Vec<Edge> {
+    let is_collinear_continuation = |prev: Edge, next: Edge| {
+        let u = [prev[1][0] - prev[0][0], prev[1][1] - prev[0][1]];
+        let v = [next[1][0] - next[0][0], next[1][1] - next[0][1]];
+        let joined = (prev[1][0] - next[0][0]).hypot(prev[1][1] - next[0][1]) < 1.0;
+        let straight = (u[0] * v[1] - u[1] * v[0]).abs() <= 0.01 * u[0].hypot(u[1]) * v[0].hypot(v[1]);
+        joined && straight && u[0] * v[0] + u[1] * v[1] > 0.0
+    };
+    let close_loop = |out: &mut Vec<Edge>, loop_start: usize| {
+        if out.len() - loop_start >= 2 {
+            let last = *out.last().unwrap();
+            if is_collinear_continuation(last, out[loop_start]) {
+                out[loop_start][0] = last[0];
+                out.pop();
+            }
+        }
+    };
     let mut out: Vec<Edge> = Vec::with_capacity(area.len());
+    let mut loop_start = 0;
     for &[a, b] in area {
         if let Some(last) = out.last_mut() {
-            let (u, v) = ([last[1][0] - last[0][0], last[1][1] - last[0][1]], [b[0] - a[0], b[1] - a[1]]);
             let joined = (last[1][0] - a[0]).hypot(last[1][1] - a[1]) < 1.0;
-            let straight = (u[0] * v[1] - u[1] * v[0]).abs() <= 0.01 * u[0].hypot(u[1]) * v[0].hypot(v[1]);
-            if joined && straight && u[0] * v[0] + u[1] * v[1] > 0.0 {
-                last[1] = b;
-                continue;
+            if joined {
+                if is_collinear_continuation(*last, [a, b]) {
+                    last[1] = b;
+                    continue;
+                }
+            } else {
+                close_loop(&mut out, loop_start);
+                loop_start = out.len();
             }
         }
         out.push([a, b]);
     }
+    close_loop(&mut out, loop_start);
     out
 }
 
@@ -96,14 +118,30 @@ fn over_a_wall(gap: &Gap, areas: &[Vec<Edge>]) -> bool {
     areas.iter().any(|area| points.iter().any(|&p| dwg::inside(p, area)))
 }
 
-/// Whether a painted wall lies flush along one side of the whole gap. No door does that: it is a
-/// strip beside a wall, reached from a stub at its foot.
-fn beside_a_wall(gap: &Gap, areas: &[Vec<Edge>]) -> bool {
-    [-25.0, gap.thickness + 25.0].into_iter().any(|side| {
-        [0.25, 0.5, 0.75].into_iter().all(|part| {
-            let point = gap.at(side, gap.length * part);
-            areas.iter().any(|area| dwg::inside(point, area))
+fn area_bounds(area: &[Edge]) -> [f32; 4] {
+    area.iter().flatten().fold(
+        [f32::MAX, f32::MAX, f32::MIN, f32::MIN],
+        |[l, b, r, t], &[x, y]| [l.min(x), b.min(y), r.max(x), t.max(y)],
+    )
+}
+
+/// Whether a substantial stretch of wall, column, or facing opening lies flush along either side
+/// of the gap. No real door or window is plastered flat against a wall along its face; such a gap
+/// is a false strip shot alongside a wall (even when that wall has its own door or window).
+fn beside_a_wall(gap: &Gap, barriers: &[(&[Edge], [f32; 4])]) -> bool {
+    const SAMPLES: usize = 19;
+    let contains = |p: [f32; 2]| {
+        barriers.iter().any(|&(edges, [l, b, r, t])| {
+            p[0] >= l && p[0] <= r && p[1] >= b && p[1] <= t && dwg::inside(p, edges)
         })
+    };
+    [-25.0, gap.thickness + 25.0].into_iter().any(|side| {
+        let hits = (1..=SAMPLES)
+            .filter(|&k| contains(gap.at(side, gap.length * (k as f32 / (SAMPLES + 1) as f32))))
+            .count();
+        let ratio = hits as f32 / SAMPLES as f32;
+        let covered_len = ratio * gap.length;
+        ratio >= 0.5 || (ratio >= 0.25 && covered_len >= 260.0)
     })
 }
 
@@ -127,6 +165,10 @@ fn gaps(areas: &[Vec<Edge>], others: &[Vec<Edge>]) -> Vec<(u32, Gap)> {
         let edges = straightened(area);
         for &[a, b] in &edges {
             let thickness = (b[0] - a[0]).hypot(b[1] - a[1]);
+            // Openings only span real walls (>= 70 mm), not 50 mm cladding strips or reveals.
+            if thickness < 70.0 {
+                continue;
+            }
             let Some(width) = width_class(thickness) else { continue };
             let across = [(b[0] - a[0]) / thickness, (b[1] - a[1]) / thickness];
             let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
@@ -272,13 +314,43 @@ pub(super) fn openings(
             runs[i].extend(gaps[i].1.covered_by(line));
         }
     }
+    let solid_barriers: Vec<(&[Edge], [f32; 4])> = areas
+        .iter()
+        .chain(others)
+        .map(|area| (area.as_slice(), area_bounds(area)))
+        .collect();
+    let candidates: Vec<(u32, &Gap)> = gaps
+        .iter()
+        .zip(runs)
+        .filter(|((_, gap), run)| {
+            is_opening(gap, &frame_lines(run.clone(), gap.length))
+                && ![0.25, 0.5, 0.75]
+                    .into_iter()
+                    .any(|part| blocked(gap.at(gap.thickness / 2.0, gap.length * part)))
+                && !over_a_wall(gap, areas)
+                && !beside_a_wall(gap, &solid_barriers)
+        })
+        .map(|((width, gap), _)| (*width, gap))
+        .collect();
+    // Real wall-end-to-wall-end openings also form part of a wall line: a false strip beside a wall
+    // whose span is mostly a wide window or door must still be rejected.
+    let facing_outlines: Vec<[Edge; 4]> = candidates
+        .iter()
+        .filter(|(_, gap)| gap.facing)
+        .map(|(_, gap)| {
+            let q = gap.quad();
+            [0, 1, 2, 3].map(|i| [q[i], q[(i + 1) % 4]])
+        })
+        .collect();
+    let mut all_barriers = solid_barriers;
+    all_barriers.extend(
+        facing_outlines
+            .iter()
+            .map(|outline| (outline.as_slice(), area_bounds(outline))),
+    );
     let mut kept: Vec<(u32, [[f32; 2]; 4])> = Vec::new();
-    for ((width, gap), run) in gaps.iter().zip(runs) {
-        if !is_opening(gap, &frame_lines(run, gap.length))
-            || [0.25, 0.5, 0.75].into_iter().any(|part| blocked(gap.at(gap.thickness / 2.0, gap.length * part)))
-            || over_a_wall(gap, areas)
-            || beside_a_wall(gap, areas)
-        {
+    for (width, gap) in candidates {
+        if beside_a_wall(gap, &all_barriers) {
             continue;
         }
         // The wall on the other side finds the same opening.
@@ -288,7 +360,7 @@ pub(super) fn openings(
             dwg::inside(middle, &outline)
         });
         if !done {
-            kept.push((*width, gap.quad()));
+            kept.push((width, gap.quad()));
         }
     }
     kept
@@ -297,8 +369,11 @@ pub(super) fn openings(
 /// A jamb shorter than the wall is thick measures as the thinner wall. It stands at the end of an
 /// opening and is as thick as it, so it takes the opening's width.
 pub(super) fn widen_jambs(walls: &mut [Wall]) {
-    let openings: Vec<(u32, [[f32; 2]; 4])> =
-        walls.iter().filter(|w| w.opening).map(|w| (w.width, w.quads[0])).collect();
+    let openings: Vec<(u32, [[f32; 2]; 4])> = walls
+        .iter()
+        .filter(|w| w.opening)
+        .filter_map(|w| w.quads.first().map(|&q| (w.width, q)))
+        .collect();
     for (width, [origin, right, _, far]) in openings {
         let (thickness, length) = (
             (right[0] - origin[0]).hypot(right[1] - origin[1]),
@@ -424,5 +499,86 @@ mod tests {
         assert!(openings(&areas[..1], &column, &frames[..1], |_| false).is_empty());
         assert!(openings(&areas, &[], &frames, |_| true).is_empty());
         assert_eq!((xs.iter().copied().fold(f32::MAX, f32::min), xs.iter().copied().fold(f32::MIN, f32::max)), (1000.0, 2500.0));
+    }
+
+    #[test]
+    fn wall_end_split_across_loop_closure_still_detects_opening() {
+        let line = |from, to| Segment { from, to, layer: 0, gap: 0.0 };
+        // Left wall's right end at x = 1000 is split across the last edge and first edge of the loop.
+        let left_pts = [
+            [1000.0, 100.0],
+            [1000.0, 200.0],
+            [0.0, 200.0],
+            [0.0, 0.0],
+            [1000.0, 0.0],
+        ];
+        let left: Vec<Edge> = (0..left_pts.len())
+            .map(|i| [left_pts[i], left_pts[(i + 1) % left_pts.len()]])
+            .collect();
+        let right = wall(2500.0, 1000.0, 0.0);
+        let frames = [line([1000.0, 0.0], [2500.0, 0.0]), line([1000.0, 200.0], [2500.0, 200.0])];
+        let found = openings(&[left, right], &[], &frames, |_| false);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, 200);
+    }
+
+    #[test]
+    fn strip_beside_wall_with_window_or_door_is_not_an_opening() {
+        let line = |from, to| Segment { from, to, layer: 0, gap: 0.0 };
+        let rect = |x0: f32, y0: f32, x1: f32, y1: f32| -> Vec<Edge> {
+            let p = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+            (0..4).map(|i| [p[i], p[(i + 1) % 4]]).collect()
+        };
+        // Mirrors the real bathroom corner:
+        // - Left vertical 200 wall split above window: [0..200, 1400..1600] (200x200 box) and [0..200, 0..600],
+        //   with a real 200 window between y=600..1400.
+        // - Top horizontal 100 wall: tiny jamb [200..300, 1600..1700] + real 100 door (x=300..1000) +
+        //   solid wall [1000..2600, 1600..1700].
+        // - Right vertical 100 wall [2600..2700, 0..1700] and bottom 100 wall [200..2600, -100..0].
+        let areas = [
+            rect(0.0, 1400.0, 200.0, 1600.0),   // left 200 upper box
+            rect(0.0, 0.0, 200.0, 600.0),       // left 200 lower wall
+            rect(200.0, 1600.0, 300.0, 1700.0), // top-left 100 jamb
+            rect(1000.0, 1600.0, 2600.0, 1700.0), // top 100 wall
+            rect(2600.0, 0.0, 2700.0, 1700.0),  // right 100 wall
+            rect(200.0, -100.0, 2600.0, 0.0),   // bottom 100 wall
+        ];
+        // Real window frame lines (left 200 wall) + real door frame lines (top 100 wall)
+        // + bathroom floor tile border inset 30 mm from the top & left walls.
+        let lines = [
+            line([0.0, 600.0], [0.0, 1400.0]),
+            line([100.0, 600.0], [100.0, 1400.0]),
+            line([200.0, 0.0], [200.0, 1600.0]),
+            line([300.0, 1600.0], [1000.0, 1600.0]),
+            line([300.0, 1700.0], [1000.0, 1700.0]),
+            // Top wall bottom face + green floor border 30 mm below top wall & 30 mm right of left wall
+            line([200.0, 1600.0], [2600.0, 1600.0]),
+            line([230.0, 1570.0], [2570.0, 1570.0]),
+            line([230.0, 30.0], [230.0, 1570.0]),
+        ];
+        let found = openings(&areas, &[], &lines, |_| false);
+        // Only the 2 real openings must be detected: the left 200 window and the top 100 door.
+        let mut widths: Vec<u32> = found.iter().map(|(w, _)| *w).collect();
+        widths.sort_unstable();
+        assert_eq!(widths, vec![100, 200], "unexpected false openings: {found:?}");
+    }
+
+    #[test]
+    fn perpendicular_partition_meeting_window_still_keeps_the_window() {
+        let line = |from, to| Segment { from, to, layer: 0, gap: 0.0 };
+        let rect = |x0: f32, y0: f32, x1: f32, y1: f32| -> Vec<Edge> {
+            let p = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+            (0..4).map(|i| [p[i], p[(i + 1) % 4]]).collect()
+        };
+        // A 2000 mm ribbon window in a 200 wall, with a 100 mm perpendicular partition butt-glazing its middle.
+        let areas = [
+            wall(0.0, 1000.0, 0.0),
+            wall(3000.0, 1000.0, 0.0),
+            rect(1950.0, 200.0, 2050.0, 1500.0),
+        ];
+        let frames = [line([1000.0, 0.0], [3000.0, 0.0]), line([1000.0, 200.0], [3000.0, 200.0])];
+        let found = openings(&areas, &[], &frames, |_| false);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, 200);
     }
 }

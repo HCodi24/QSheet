@@ -19,6 +19,7 @@ import type {
   WallMeasureResult,
   PaintSymbol,
   PaintedWalls,
+  PaintLayerExport,
 } from "./types";
 
 export const DEFAULT_COLUMNS: ColumnMeta[] = [
@@ -343,24 +344,25 @@ export async function saveFileCopy(path: string): Promise<string | null> {
   return output;
 }
 
-/** Writes the painted drawing to `target`, asking where if none; null if the user cancels. */
+/** Saves paint in place, or prompts for a copy when using Save As. */
 export async function exportPaintedDwg(
   path: string,
-  polygon: Spot[],
-  symbols: PaintSymbol[],
-  colours: [number, number, number][],
-  target?: string
-): Promise<{ output: string; walls: number } | null> {
+  layers: PaintLayerExport[],
+  asNew: boolean
+): Promise<{ output: string } | null> {
   if (!isTauriRuntime() || path.startsWith("DEMO://")) return null;
-  const output =
-    target ??
-    (await save({
-      defaultPath: path.replace(/(_to-tuong)*\.dwg$/i, "_to-tuong.dwg"),
+  let output: string | null = null;
+  if (asNew) {
+    output = await save({
+      defaultPath: /_to-tuong\.dwg$/i.test(path)
+        ? path.replace(/\.dwg$/i, "_2.dwg")
+        : path.replace(/\.dwg$/i, "_to-tuong.dwg"),
       filters: [{ name: "AutoCAD DWG", extensions: ["dwg"] }],
-    }));
-  if (!output) return null;
-  const walls = await invoke<number>("dwg_paint_export", { path, output, polygon, symbols, colours });
-  return { output, walls };
+    });
+    if (!output) return null;
+  }
+  await invoke("dwg_paint_export", { path, output, layers });
+  return { output: output ?? path };
 }
 
 const XREF_KEY = "qsheet.xrefFolders";

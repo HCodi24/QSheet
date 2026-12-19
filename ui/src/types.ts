@@ -131,8 +131,22 @@ export interface PaintSymbol {
 }
 
 export interface PaintedWalls {
-  walls: Array<{ width: number; opening: boolean; quads: [number, number][][] }>;
+  walls: PaintedWall[];
   other: number;
+}
+
+export interface PaintedWall {
+  width: number;
+  opening: boolean;
+  /** Convex pieces, which may have more or fewer than four corners after clipping. */
+  quads: Spot[][];
+  saved?: { layer: string; colour: string };
+}
+
+export interface PaintLayerExport {
+  layer: string;
+  colour: [number, number, number];
+  polygons: Spot[][];
 }
 
 export type RegionTarget = "beam" | "wall" | "paint" | "lintel";

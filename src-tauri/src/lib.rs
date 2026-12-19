@@ -543,22 +543,33 @@ fn copy_drawing(path: String, output: String, state: State<'_, AppState>) -> Res
     Ok(())
 }
 
-/// Saves the drawing with the colouring on its own layers, to a copy or over a painted one.
+/// Saves the paint in place unless Save As supplies a separate output path.
 #[tauri::command(async)]
 fn dwg_paint_export(
     path: String,
-    output: String,
-    polygon: Vec<[f32; 2]>,
-    symbols: Vec<PaintSymbolDto>,
-    colours: [[u8; 3]; 2],
+    output: Option<String>,
+    layers: Vec<PaintLayerDto>,
     state: State<'_, AppState>,
-) -> Result<usize, String> {
-    let symbols: Vec<toTuong::Symbol> = symbols.into_iter().map(Into::into).collect();
-    let walls = with_drawing(&state, &path, |drawing| toTuong::paint(drawing, &polygon, &symbols).walls)?;
-    toTuong::export::write(path.as_ref(), output.as_ref(), &walls, colours)?;
+) -> Result<(), String> {
+    if let Some(output) = &output {
+        check_copy_target(&path, output)?;
+    }
+    let layers: Vec<_> = layers.into_iter().map(|layer| toTuong::export::PaintLayer {
+        name: layer.layer,
+        colour: layer.colour,
+        polygons: layer.polygons,
+    }).collect();
+    toTuong::export::write(path.as_ref(), output.as_deref().unwrap_or(&path).as_ref(), &layers)?;
     // The file may be the one held: read it afresh next time.
     *state.drawing.lock().map_err(|e| e.to_string())? = None;
-    Ok(walls.len())
+    Ok(())
+}
+
+#[derive(serde::Deserialize)]
+struct PaintLayerDto {
+    layer: String,
+    colour: [u8; 3],
+    polygons: Vec<Vec<[f64; 2]>>,
 }
 
 /// Runs `use_it` on the drawing at `path`, reading it again if another tab's drawing is held.
