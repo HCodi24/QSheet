@@ -20,6 +20,7 @@ import type {
   PaintSymbol,
   PaintedWalls,
   PaintLayerExport,
+  PaintMode,
 } from "./types";
 
 export const DEFAULT_COLUMNS: ColumnMeta[] = [
@@ -295,9 +296,18 @@ export async function pickDwgSymbol(path: string, point: Spot): Promise<PaintSym
   return invoke<PaintSymbol | null>("dwg_pick", { path, point });
 }
 
-export async function paintDwgWalls(path: string, polygon: Spot[], symbols: PaintSymbol[]): Promise<PaintedWalls> {
+/**
+ * Colours the walls of a region. `mode` "width" paints by wall thickness (the default, as before);
+ * "height" asks the backend to also read the wall height from the drawing's labels.
+ */
+export async function paintDwgWalls(
+  path: string,
+  polygon: Spot[],
+  symbols: PaintSymbol[],
+  mode: PaintMode = "width"
+): Promise<PaintedWalls> {
   if (!isTauriRuntime() || path.startsWith("DEMO://")) return { walls: [], other: 0 };
-  return invoke<PaintedWalls>("dwg_paint", { path, polygon, symbols });
+  return invoke<PaintedWalls>("dwg_paint", { path, polygon, symbols, byHeight: mode === "height" });
 }
 
 /** Scans lintel & pilaster tables and wall matches inside a region; empty in the browser demo. */

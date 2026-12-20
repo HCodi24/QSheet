@@ -1,41 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { exportPaintedDwg, paintDwgWalls, pickDwgSymbol, saveFileCopy } from "../api";
-import type { ActiveDoc, PaintedWalls, PaintLayerExport, PaintSymbol, Spot } from "../types";
+import type { ActiveDoc, PaintedWalls, PaintMode, PaintSymbol, Spot } from "../types";
 import { normalizePath } from "./document-tabs/types";
 import { overlayPaint } from "./paintGeometry";
+import { DEFAULT_COLOURS, ensureHeightColours } from "./paintGroups";
 import { appendPaint, hasUnsavedPaint, movePaintHistory, type PaintHistory, type PaintStep } from "./paintHistory";
+import { exportLayers, readPaintedLayers } from "./paintLayers";
 
 const EMPTY_SYMBOLS: PaintSymbol[] = [];
 const EMPTY_PAINT: PaintedWalls = { walls: [], other: 0 };
-const DEFAULT_COLOURS: Record<number, string> = { 100: "#e11d48", 200: "#7c3aed" };
-
-const rgb = (hex: string): [number, number, number] => [
-  parseInt(hex.slice(1, 3), 16),
-  parseInt(hex.slice(3, 5), 16),
-  parseInt(hex.slice(5, 7), 16),
-];
-
-function exportLayers(snapshot: PaintedWalls, colours: Record<number, string>): PaintLayerExport[] {
-  const layers = new Map<string, PaintLayerExport>();
-  const savedColours = new Map(snapshot.walls.flatMap(({ saved }) =>
-    saved ? [[saved.layer, saved.colour] as const] : []
-  ));
-  for (const wall of snapshot.walls) {
-    const colour = wall.saved?.colour ?? colours[wall.width];
-    let layer = wall.saved?.layer ?? `QS_TUONG_${wall.width}`;
-    if (!wall.saved && savedColours.has(layer) && savedColours.get(layer) !== colour) {
-      layer = `${layer}_${colour.slice(1)}`;
-      while (savedColours.has(layer) && savedColours.get(layer) !== colour) layer += "_";
-    }
-    let group = layers.get(layer);
-    if (!group) {
-      group = { layer, colour: rgb(colour), polygons: [] };
-      layers.set(layer, group);
-    }
-    for (const quad of wall.quads) group.polygons.push(quad);
-  }
-  return [...layers.values()];
-}
 
 /** Wall colouring: the symbols and colours chosen, and what is painted on each drawing. */
 export function usePaint(
@@ -47,6 +20,7 @@ export function usePaint(
 ) {
   const [symbolsByPath, setSymbolsByPath] = useState<Record<string, PaintSymbol[]>>({});
   const [histories, setHistories] = useState<Record<string, PaintHistory>>({});
+  const [modes, setModes] = useState<Record<string, PaintMode>>({});
   const inFlight = useRef(false);
   const [picking, setPicking] = useState(false);
   const [visibility, setVisibility] = useState<Record<string, boolean>>({});
@@ -54,26 +28,13 @@ export function usePaint(
   const [message, setMessage] = useState<string | null>(null);
   const path = doc.kind === "dwg" ? doc.data.path : null;
   const pathKey = path ? normalizePath(path) : null;
+  const mode: PaintMode = pathKey ? modes[pathKey] ?? "width" : "width";
   const visible = pathKey ? visibility[pathKey] ?? true : true;
   const setVisible = (next: boolean) => {
     if (pathKey) setVisibility((all) => ({ ...all, [pathKey]: next }));
   };
   const symbols = pathKey ? symbolsByPath[pathKey] ?? EMPTY_SYMBOLS : EMPTY_SYMBOLS;
-  const base = useMemo<PaintedWalls>(() => {
-    if (doc.kind !== "dwg" || !doc.data.painted?.length) return EMPTY_PAINT;
-    return {
-      walls: doc.data.painted.flatMap(({ layer, colour, quads }) => {
-        const name = doc.data.layers[layer];
-        return name && quads.length ? [{
-          width: Number(/^QS_TUONG_(\d+)/.exec(name)?.[1] ?? 0),
-          opening: false,
-          quads,
-          saved: { layer: name, colour },
-        }] : [];
-      }),
-      other: 0,
-    };
-  }, [doc]);
+  const base = useMemo<PaintedWalls>(() => readPaintedLayers(doc), [doc]);
   const history = pathKey ? histories[pathKey] : undefined;
   const initial = { snapshot: base, colours: DEFAULT_COLOURS };
   const current = history?.steps[history.index] ?? initial;
@@ -155,6 +116,10 @@ export function usePaint(
   return {
     symbols,
     colours,
+    mode,
+    setMode: (next: PaintMode) => {
+      if (pathKey) setModes((all) => (all[pathKey] === next ? all : { ...all, [pathKey]: next }));
+    },
     result,
     dirty,
     dirtyPaths,
@@ -190,9 +155,9 @@ export function usePaint(
       if (!picking) onStartPicking?.();
       setPicking((on) => !on);
     },
-    setColour: (width: number, colour: string) => {
-      if (!inFlight.current && colours[width] !== colour) {
-        record({ snapshot, colours: { ...colours, [width]: colour } });
+    setColour: (key: number | string, colour: string) => {
+      if (!inFlight.current && colours[key] !== colour) {
+        record({ snapshot, colours: { ...colours, [key]: colour } });
       }
     },
     removeSymbol: (at: number) => {
@@ -222,14 +187,18 @@ export function usePaint(
     paintRegion: () =>
       run(async () => {
         if (doc.kind !== "dwg" || !pathKey || region.length < 3) return;
+        const file = doc.data.path;
         const [minX, minY, maxX, maxY] = doc.data.bounds;
         const polygon = region.map(([fx, fy]): Spot => [
           minX + fx * Math.max(1e-3, maxX - minX),
           maxY - fy * Math.max(1e-3, maxY - minY),
         ]);
-        const painted = await paintDwgWalls(doc.data.path, polygon, symbols);
+        const painted = await paintDwgWalls(file, polygon, symbols, mode);
         if (painted.walls.length) {
-          record({ ...current, snapshot: overlayPaint(snapshot, painted) });
+          record({
+            snapshot: overlayPaint(snapshot, painted),
+            colours: ensureHeightColours(colours, snapshot, painted),
+          });
           setVisible(true);
           onPainted?.();
         } else {

@@ -73,6 +73,39 @@ mod tests {
     use super::*;
     use crate::core::dwg;
 
+    fn square(name: &str, colour: [u8; 3], x: f64) -> PaintLayer {
+        PaintLayer {
+            name: name.to_string(),
+            colour,
+            polygons: vec![vec![[x, 0.0], [x + 100.0, 0.0], [x + 100.0, 100.0], [x, 100.0]]],
+        }
+    }
+
+    fn assert_layer(drawing: &dwg::Drawing, layer: &PaintLayer) {
+        let index = drawing
+            .layers
+            .iter()
+            .position(|name| name == &layer.name)
+            .unwrap_or_else(|| panic!("thiếu lớp {}", layer.name)) as u16;
+        assert!(drawing.paint.contains(&(index, layer.colour)), "sai màu lớp {}", layer.name);
+        assert_eq!(drawing.layer_colours[usize::from(index)], Some(layer.colour));
+        let expected: Vec<[[f32; 2]; 4]> = layer
+            .polygons
+            .iter()
+            .map(|polygon| {
+                let [a, b, c, d] = polygon.as_slice() else { panic!("hình tô phải có 4 đỉnh") };
+                [*a, *b, *c, *d].map(|[x, y]| [x as f32, y as f32])
+            })
+            .collect();
+        let actual: Vec<[[f32; 2]; 4]> = drawing
+            .fills
+            .iter()
+            .filter(|fill| fill.layer == index)
+            .map(|fill| fill.corners)
+            .collect();
+        assert_eq!(actual, expected, "sai vị trí hình tô của lớp {}", layer.name);
+    }
+
     #[test]
     fn saving_the_paint_snapshot_keeps_all_visible_regions_and_spares_the_original() {
         let dir = std::env::temp_dir().join(format!("qsheet-save-{}", std::process::id()));
@@ -125,6 +158,89 @@ mod tests {
         write(&original, &original, &[wall(100, red, 0.0)]).unwrap();
         assert_eq!(dwg::read(&original).unwrap().fills.len(), 1);
         assert!(!original.with_extension("dwg.tmp").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn height_paint_layers_round_trip_through_the_dwg_reader() {
+        let dir = std::env::temp_dir().join(format!("qsheet-height-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sample = dir.join("mau.dwg");
+        let mut plan = acadrust::CadDocument::new();
+        let line = acadrust::entities::Line::from_points(Vector3::new(0.0, 0.0, 0.0), Vector3::new(1000.0, 0.0, 0.0));
+        plan.add_entity(EntityType::Line(line)).unwrap();
+        DwgWriter::write_to_file(&sample, &plan).unwrap();
+
+        let layers = [
+            square("QS_TUONG_200_H650", [14, 165, 233], 0.0),
+            square("QS_TUONG_200_H900", [16, 185, 129], 200.0),
+            square("QS_TUONG_200_HNA", [115, 115, 115], 400.0),
+            square("QS_TUONG_200", [124, 58, 237], 600.0),
+            square("QS_TUONG_100", [225, 29, 72], 800.0),
+        ];
+        write(&sample, &sample, &layers).unwrap();
+
+        let drawing = dwg::read(&sample).unwrap();
+        assert_eq!(drawing.fills.len(), layers.len());
+        for layer in &layers {
+            assert_layer(&drawing, layer);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn saving_into_the_sample_keeps_existing_height_and_width_layers() {
+        let dir = std::env::temp_dir().join(format!("qsheet-height-keep-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sample = dir.join("mau.dwg");
+        let mut plan = acadrust::CadDocument::new();
+        let line = acadrust::entities::Line::from_points(Vector3::new(0.0, 0.0, 0.0), Vector3::new(1000.0, 0.0, 0.0));
+        plan.add_entity(EntityType::Line(line)).unwrap();
+        DwgWriter::write_to_file(&sample, &plan).unwrap();
+
+        // The first save writes the height layer H650 beside the old width layers 100 and 200.
+        let first = [
+            square("QS_TUONG_200_H650", [14, 165, 233], 0.0),
+            square("QS_TUONG_100", [225, 29, 72], 200.0),
+            square("QS_TUONG_200", [124, 58, 237], 400.0),
+        ];
+        write(&sample, &sample, &first).unwrap();
+        let drawing = dwg::read(&sample).unwrap();
+        assert_eq!(drawing.fills.len(), first.len());
+        for layer in &first {
+            assert_layer(&drawing, layer);
+        }
+
+        // A later save adds the H900 group at a new place and keeps the fills already in the file.
+        let snapshot = [
+            square("QS_TUONG_200_H650", [14, 165, 233], 0.0),
+            square("QS_TUONG_200_H900", [16, 185, 129], 600.0),
+            square("QS_TUONG_100", [225, 29, 72], 200.0),
+            square("QS_TUONG_200", [124, 58, 237], 400.0),
+        ];
+        write(&sample, &sample, &snapshot).unwrap();
+        let drawing = dwg::read(&sample).unwrap();
+        assert_eq!(drawing.fills.len(), snapshot.len());
+        for layer in &snapshot {
+            assert_layer(&drawing, layer);
+        }
+        // The height layer H650 and the old width layers keep their names, colours and coordinates.
+        for layer in &first {
+            assert_layer(&drawing, layer);
+        }
+        // The new height group sits where the snapshot puts it.
+        let h900 = drawing.layers.iter().position(|name| name == "QS_TUONG_200_H900").unwrap() as u16;
+        let placed: Vec<[[f32; 2]; 4]> =
+            drawing.fills.iter().filter(|fill| fill.layer == h900).map(|fill| fill.corners).collect();
+        assert_eq!(placed, vec![[[600.0, 0.0], [700.0, 0.0], [700.0, 100.0], [600.0, 100.0]]]);
+
+        // Saving again keeps the height layers that were already in the file.
+        write(&sample, &sample, &snapshot).unwrap();
+        let drawing = dwg::read(&sample).unwrap();
+        assert_eq!(drawing.fills.len(), snapshot.len());
+        for layer in &snapshot {
+            assert_layer(&drawing, layer);
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

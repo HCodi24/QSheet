@@ -1,8 +1,9 @@
 import type { PaintedWalls } from "../types";
+import { paintGroupKey } from "./paintGroups.ts";
 
 export interface PaintStep {
   snapshot: PaintedWalls;
-  colours: Record<number, string>;
+  colours: Record<string, string>;
 }
 
 export interface PaintHistory {
@@ -25,5 +26,9 @@ export function hasUnsavedPaint(history: PaintHistory) {
   const current = history.steps[history.index];
   const saved = history.saved ?? history.steps[0];
   return current.snapshot !== saved.snapshot ||
-    current.snapshot.walls.some((wall) => !wall.saved && current.colours[wall.width] !== saved.colours[wall.width]);
+    current.snapshot.walls.some((wall) => {
+      if (wall.saved) return false;
+      const key = paintGroupKey(wall);
+      return current.colours[key] !== saved.colours[key];
+    });
 }

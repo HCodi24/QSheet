@@ -462,16 +462,46 @@ impl From<PaintSymbolDto> for toTuong::Symbol {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct PaintedWallDto {
     width: u32,
     opening: bool,
     quads: Vec<[[f32; 2]; 4]>,
+    /// Left out for a width-only paint and for an opening with no height; `null` when no label
+    /// settled a wall's height.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    height_mm: Option<Option<u32>>,
 }
 
 #[derive(Serialize)]
 struct PaintedDto {
     walls: Vec<PaintedWallDto>,
     other: usize,
+}
+
+/// The painted walls as the window reads them: `heightMm` only when heights were asked for. A wall
+/// sends `null` when no label settled it; an opening sends its inherited height, or leaves the
+/// field out to keep the width colour.
+fn painted_dto(painted: toTuong::Painted, by_height: bool) -> PaintedDto {
+    PaintedDto {
+        walls: painted
+            .walls
+            .into_iter()
+            .map(|w| PaintedWallDto {
+                width: w.width,
+                opening: w.opening,
+                quads: w.quads,
+                height_mm: if !by_height {
+                    None
+                } else if w.opening {
+                    w.height_mm.map(Some)
+                } else {
+                    Some(w.height_mm)
+                },
+            })
+            .collect(),
+        other: painted.other,
+    }
 }
 
 /// The symbol of the hatch at `point` (drawing coordinates), if there is one.
@@ -491,15 +521,18 @@ fn dwg_paint(
     path: String,
     polygon: Vec<[f32; 2]>,
     symbols: Vec<PaintSymbolDto>,
+    by_height: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<PaintedDto, String> {
     let symbols: Vec<toTuong::Symbol> = symbols.into_iter().map(Into::into).collect();
+    let by_height = by_height.unwrap_or(false);
     with_drawing(&state, &path, |drawing| {
-        let painted = toTuong::paint(drawing, &polygon, &symbols);
-        PaintedDto {
-            walls: painted.walls.into_iter().map(|w| PaintedWallDto { width: w.width, opening: w.opening, quads: w.quads }).collect(),
-            other: painted.other,
-        }
+        let painted = if by_height {
+            toTuong::paint_by_height(drawing, &polygon, &symbols)
+        } else {
+            toTuong::paint(drawing, &polygon, &symbols)
+        };
+        painted_dto(painted, by_height)
     })
 }
 
@@ -904,5 +937,43 @@ mod tests {
         let output = output.to_string_lossy().into_owned();
         assert!(check_copy_target(&source, &output).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn wall(width: u32, opening: bool, height_mm: Option<u32>) -> toTuong::Wall {
+        toTuong::Wall { width, opening, quads: Vec::new(), height_mm }
+    }
+
+    #[test]
+    fn height_mm_is_written_only_when_heights_are_asked_for() {
+        let painted = toTuong::Painted {
+            walls: vec![
+                wall(200, false, Some(650)),
+                wall(200, false, None),
+                wall(200, true, Some(650)),
+                wall(200, true, None),
+            ],
+            other: 0,
+        };
+        let json = serde_json::to_value(painted_dto(painted, true)).unwrap();
+        let walls = json["walls"].as_array().unwrap();
+        assert_eq!(walls[0]["heightMm"], serde_json::json!(650));
+        assert!(walls[1].as_object().unwrap().contains_key("heightMm"));
+        assert!(walls[1]["heightMm"].is_null());
+        assert_eq!(walls[2]["opening"], serde_json::json!(true));
+        assert_eq!(walls[2]["heightMm"], serde_json::json!(650));
+        assert_eq!(walls[3]["opening"], serde_json::json!(true));
+        assert!(!walls[3].as_object().unwrap().contains_key("heightMm"));
+    }
+
+    #[test]
+    fn a_width_only_paint_leaves_height_mm_out() {
+        let painted = toTuong::Painted {
+            walls: vec![wall(200, false, Some(650)), wall(200, true, Some(650)), wall(200, true, None)],
+            other: 2,
+        };
+        let json = serde_json::to_value(painted_dto(painted, false)).unwrap();
+        let walls = json["walls"].as_array().unwrap();
+        assert!(walls.iter().all(|w| !w.as_object().unwrap().contains_key("heightMm")));
+        assert_eq!(json["other"], serde_json::json!(2));
     }
 }

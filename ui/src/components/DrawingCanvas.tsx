@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Compass, FileText, Sparkles } from "lucide-react";
 import type { ActiveDoc, DwgSegment, PaintedWalls, Spot } from "../types";
 import { allDwgLines, dwgFills, regionDwgLines, viewDwg } from "../api";
+import { wallPaintColour } from "../hooks/paintGroups";
 import { QSheetLoader } from "./QSheetLoader";
 
 const LAYER_COLORS = [
@@ -54,7 +55,7 @@ interface DrawingCanvasProps {
   onPickPoint: (point: Spot) => void;
   painted: PaintedWalls | null;
   paintVisible: boolean;
-  paintColours: Record<number, string>;
+  paintColours: Record<string, string>;
   regionPoints: Spot[];
   regionClosed: boolean;
   highlightSpot: { spot: Spot; label: string } | null;
@@ -593,7 +594,7 @@ export function DrawingCanvas({
         const byColour = new Map<string, Spot[][]>();
         for (const wall of painted.walls) {
           if (wall.saved && hiddenLayers.has(doc.data.layers.indexOf(wall.saved.layer))) continue;
-          const colour = wall.saved?.colour ?? paintColours[wall.width];
+          const colour = wallPaintColour(wall, paintColours);
           let polygons = byColour.get(colour);
           if (!polygons) {
             polygons = [];

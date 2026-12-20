@@ -135,12 +135,22 @@ export interface PaintedWalls {
   other: number;
 }
 
+/** How a region is painted: by wall width, or by the height read from the wall labels. */
+export type PaintMode = "width" | "height";
+
 export interface PaintedWall {
   width: number;
   opening: boolean;
   /** Convex pieces, which may have more or fewer than four corners after clipping. */
   quads: Spot[][];
   saved?: { layer: string; colour: string };
+  /**
+   * Height in millimetres of the wall this piece belongs to; for an opening, the height inherited
+   * from the wall of the same width touching one of its ends.
+   * Vắng mặt: mảng tô theo bề rộng, hoặc ô cửa chưa có chiều cao; `null`: đã xét chiều cao nhưng
+   * chưa đọc được (ô cửa: chưa kế thừa được chiều cao); số dương: chiều cao đã đọc được.
+   */
+  heightMm?: number | null;
 }
 
 export interface PaintLayerExport {

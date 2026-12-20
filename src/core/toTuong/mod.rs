@@ -2,7 +2,11 @@
 //! which pattern marks a wall, and each such wall is coloured by how thick it is.
 
 pub mod export;
+mod height_labels;
+mod height_match;
 mod openings;
+
+pub use height_match::paint_by_height;
 
 use crate::core::dwg::{self, Drawing, HatchArea};
 use std::collections::VecDeque;
@@ -47,6 +51,8 @@ pub struct Wall {
     /// The stretch over a door or window.
     pub opening: bool,
     pub quads: Vec<[[f32; 2]; 4]>,
+    /// Height in millimetres read from a wall label; `None` when no label settles it.
+    pub height_mm: Option<u32>,
 }
 
 pub struct Painted {
@@ -470,18 +476,24 @@ fn fallback_parts(area: &[Edge]) -> Vec<(u32, Vec<[[f32; 2]; 4]>)> {
     if quads.is_empty() { Vec::new() } else { vec![(width, quads)] }
 }
 
+/// Whether a hatch area reaches into `region`: a corner of the region lies inside it, or one of its
+/// edges does.
+fn reaches(area: &[Edge], region: &[[f32; 2]]) -> bool {
+    let outline: Vec<dwg::Segment> = area
+        .iter()
+        .map(|&[from, to]| dwg::Segment { from, to, layer: 0, gap: 0.0 })
+        .collect();
+    let surrounds = region.first().is_some_and(|&corner| dwg::inside(corner, area));
+    surrounds || dwg::within(&outline, region).next().is_some()
+}
+
 /// The walls marked by `symbols` that reach into `region` (drawing coordinates).
 pub fn paint(drawing: &Drawing, region: &[[f32; 2]], symbols: &[Symbol]) -> Painted {
     let mut painted = Painted { walls: Vec::new(), other: 0 };
     let mut coloured = Vec::new();
     for hatch in drawing.hatches.iter().filter(|h| symbols.contains(&symbol(drawing, h))) {
         for area in pieces(hatch) {
-            let outline: Vec<dwg::Segment> = area
-                .iter()
-                .map(|&[from, to]| dwg::Segment { from, to, layer: 0, gap: 0.0 })
-                .collect();
-            let surrounds = region.first().is_some_and(|&corner| dwg::inside(corner, &area));
-            if !surrounds && dwg::within(&outline, region).next().is_none() {
+            if !reaches(&area, region) {
                 continue;
             }
             // shortcut: slanted or curved outlines get one width for the whole piece.
@@ -490,7 +502,9 @@ pub fn paint(drawing: &Drawing, region: &[[f32; 2]], symbols: &[Symbol]) -> Pain
                 painted.other += 1;
                 continue;
             }
-            painted.walls.extend(parts.into_iter().map(|(width, quads)| Wall { width, opening: false, quads }));
+            painted
+                .walls
+                .extend(parts.into_iter().map(|(width, quads)| Wall { width, opening: false, quads, height_mm: None }));
             coloured.push(area);
         }
     }
@@ -505,7 +519,7 @@ pub fn paint(drawing: &Drawing, region: &[[f32; 2]], symbols: &[Symbol]) -> Pain
         .collect();
     let column_at = |point| others.iter().any(|h| dwg::inside(point, h));
     let across = openings::openings(&coloured, &others, &drawing.segments, column_at);
-    painted.walls.extend(across.into_iter().map(|(width, quad)| Wall { width, opening: true, quads: vec![quad] }));
+    painted.walls.extend(across.into_iter().map(|(width, quad)| Wall { width, opening: true, quads: vec![quad], height_mm: None }));
     openings::widen_jambs(&mut painted.walls);
     painted
 }
@@ -899,12 +913,7 @@ pub fn scan_tagged_walls_with_columns(
             continue;
         };
         for area in pieces(hatch) {
-            let outline: Vec<dwg::Segment> = area
-                .iter()
-                .map(|&[from, to]| dwg::Segment { from, to, layer: 0, gap: 0.0 })
-                .collect();
-            let surrounds = region.first().is_some_and(|&corner| dwg::inside(corner, &area));
-            if !surrounds && dwg::within(&outline, region).next().is_none() {
+            if !reaches(&area, region) {
                 continue;
             }
             let parts = split(&area).unwrap_or_else(|| fallback_parts(&area));
@@ -912,7 +921,7 @@ pub fn scan_tagged_walls_with_columns(
                 continue;
             }
             for (width, quads) in parts {
-                walls.push(Wall { width, opening: false, quads });
+                walls.push(Wall { width, opening: false, quads, height_mm: None });
                 tags.push(tag.clone());
             }
             coloured.push((area, tag.clone()));
@@ -932,7 +941,7 @@ pub fn scan_tagged_walls_with_columns(
     for (width, quad) in across {
         let tag = tag_for_opening(&quad, &coloured)
             .unwrap_or_else(|| WallTag::Single(active_groups[0].0.clone()));
-        walls.push(Wall { width, opening: true, quads: vec![quad] });
+        walls.push(Wall { width, opening: true, quads: vec![quad], height_mm: None });
         tags.push(tag);
     }
     openings::widen_jambs(&mut walls);
@@ -1247,12 +1256,13 @@ mod tests {
         let parts = split(&hatch_loop).unwrap();
         let mut walls: Vec<Wall> = parts
             .into_iter()
-            .map(|(width, quads)| Wall { width, opening: false, quads })
+            .map(|(width, quads)| Wall { width, opening: false, quads, height_mm: None })
             .collect();
         walls.push(Wall {
             width: 200,
             opening: true,
             quads: vec![[[100.0, 2000.0], [100.0, 2200.0], [1100.0, 2200.0], [1100.0, 2000.0]]],
+            height_mm: None,
         });
         openings::widen_jambs(&mut walls);
         let area_of = |w: u32| -> f32 {

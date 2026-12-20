@@ -413,12 +413,14 @@ mod tests {
             width,
             opening,
             quads: vec![[[x, y], [x + length, y], [x + length, y + thickness], [x, y + thickness]]],
+            height_mm: None,
         };
         // The opening's quad starts across the wall, then runs along it.
         let door = Wall {
             width: 200,
             opening: true,
             quads: vec![[[100.0, 0.0], [100.0, 200.0], [1100.0, 200.0], [1100.0, 0.0]]],
+            height_mm: None,
         };
         let mut walls = [
             door,
