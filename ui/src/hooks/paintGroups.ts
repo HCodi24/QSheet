@@ -11,16 +11,10 @@ const HEIGHT_PALETTE = [
   "#eab308", "#22c55e", "#d946ef", "#6366f1",
 ];
 
-/** Neutral greys for walls whose height could not be read. */
-const NEUTRAL_PALETTE = [
-  "#737373", "#8c8c8c", "#5c5c5c", "#a6a6a6",
-  "#4a4a4a", "#bfbfbf", "#3d3d3d", "#d4d4d4",
-];
-
 /**
  * The group a wall is coloured by: its width alone for a width-only paint or an opening without a
- * height, `200_H650` for a known height (walls and openings alike), `200_HNA` when a wall's height
- * was looked for but not found.
+ * height, `200_H650` for a known height (walls and openings alike), `200_HNA` when no label gives a
+ * wall a height: it runs full height, and takes its width's colour.
  */
 export function paintGroupKey(wall: PaintedWall): string {
   const width = String(wall.width);
@@ -36,7 +30,7 @@ export function paintGroupKey(wall: PaintedWall): string {
 export function wallPaintColour(wall: PaintedWall, colours: Record<string, string>): string {
   if (wall.saved?.colour) return wall.saved.colour;
   const width = String(wall.width);
-  return colours[paintGroupKey(wall)] ?? colours[width] ?? DEFAULT_COLOURS[width] ?? NEUTRAL_PALETTE[0];
+  return colours[paintGroupKey(wall)] ?? colours[width] ?? DEFAULT_COLOURS[width] ?? "#737373";
 }
 
 /**
@@ -59,8 +53,8 @@ export function ensureHeightColours(
   let next: Record<string, string> | null = null;
   for (const wall of incoming.walls) {
     const key = paintGroupKey(wall);
-    if (!key.includes("_H") || (next ?? colours)[key] !== undefined) continue;
-    const colour = saved.get(key) ?? pickColour(key, used);
+    if (!key.includes("_H") || key.endsWith("_HNA") || (next ?? colours)[key] !== undefined) continue;
+    const colour = saved.get(key) ?? pickColour(used);
     next ??= { ...colours };
     next[key] = colour;
     used.add(colour.toLowerCase());
@@ -68,23 +62,15 @@ export function ensureHeightColours(
   return next ?? colours;
 }
 
-function pickColour(key: string, used: Set<string>): string {
-  const neutral = key.endsWith("_HNA");
-  const palette = neutral ? NEUTRAL_PALETTE : HEIGHT_PALETTE;
-  for (const colour of palette) {
+function pickColour(used: Set<string>): string {
+  for (const colour of HEIGHT_PALETTE) {
     if (!used.has(colour)) return colour;
   }
   for (let step = 0; step < 360; step++) {
-    const colour = generatedColour(neutral, step);
+    const colour = hslToHex((step * 137.508) % 360, 62, 46);
     if (!used.has(colour)) return colour;
   }
-  return palette[0];
-}
-
-function generatedColour(neutral: boolean, step: number): string {
-  return neutral
-    ? hslToHex(0, 0, 20 + ((step * 13) % 70))
-    : hslToHex((step * 137.508) % 360, 62, 46);
+  return HEIGHT_PALETTE[0];
 }
 
 function hslToHex(h: number, s: number, l: number): string {

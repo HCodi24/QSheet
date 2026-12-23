@@ -15,7 +15,7 @@ const FOCUS_RING =
 const heightLabel = (heightMm: number | null) =>
   typeof heightMm === "number" && Number.isFinite(heightMm) && heightMm > 0
     ? `${heightMm} mm`
-    : "Chưa xác định chiều cao";
+    : "Cao đến nóc";
 
 /** Steps after the region: which hatches are walls, their colours, then paint and save. */
 export function PaintWallSteps({ paint, hasRegion }: { paint: Paint; hasRegion: boolean }) {
@@ -99,7 +99,7 @@ export function PaintWallSteps({ paint, hasRegion }: { paint: Paint; hasRegion: 
 
       <h4 className={HEADING}>Màu theo bề rộng</h4>
       <p className={NOTE}>
-        Màu này áp dụng cho lớp tô theo bề rộng trong phiên và phần qua cửa chưa ghép được chiều cao từ đoạn tường liền kề. Nhóm chiều cao có màu tự động trong chú giải.
+        Màu này áp dụng cho tường cao đến nóc (không có mã), lớp tô theo bề rộng và phần qua cửa chưa ghép được chiều cao. Nhóm có mã chiều cao được cấp màu tự động.
       </p>
       <div className="flex gap-4">
         {[100, 200].map((width) => (

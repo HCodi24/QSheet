@@ -489,6 +489,15 @@ fn reaches(area: &[Edge], region: &[[f32; 2]]) -> bool {
 
 /// The walls marked by `symbols` that reach into `region` (drawing coordinates).
 pub fn paint(drawing: &Drawing, region: &[[f32; 2]], symbols: &[Symbol]) -> Painted {
+    paint_with_floor_spans(drawing, region, symbols, &mut Vec::new())
+}
+
+fn paint_with_floor_spans(
+    drawing: &Drawing,
+    region: &[[f32; 2]],
+    symbols: &[Symbol],
+    floor_spans: &mut Vec<[[f32; 2]; 4]>,
+) -> Painted {
     let mut painted = Painted { walls: Vec::new(), other: 0 };
     let mut coloured = Vec::new();
     for hatch in drawing.hatches.iter().filter(|h| symbols.contains(&symbol(drawing, h))) {
@@ -518,7 +527,7 @@ pub fn paint(drawing: &Drawing, region: &[[f32; 2]], symbols: &[Symbol]) -> Pain
         .filter(|h: &Vec<Edge>| is_slim(h))
         .collect();
     let column_at = |point| others.iter().any(|h| dwg::inside(point, h));
-    let across = openings::openings(&coloured, &others, &drawing.segments, column_at);
+    let across = openings::openings(&coloured, &others, &drawing.segments, &drawing.layers, floor_spans, column_at);
     painted.walls.extend(across.into_iter().map(|(width, quad)| Wall { width, opening: true, quads: vec![quad], height_mm: None }));
     openings::widen_jambs(&mut painted.walls);
     painted
@@ -937,7 +946,7 @@ pub fn scan_tagged_walls_with_columns(
         .collect();
     let column_at = |point| others.iter().any(|h| dwg::inside(point, h));
     let coloured_areas: Vec<Vec<Edge>> = coloured.iter().map(|(a, _)| a.clone()).collect();
-    let across = openings::openings(&coloured_areas, &others, &drawing.segments, column_at);
+    let across = openings::openings(&coloured_areas, &others, &drawing.segments, &drawing.layers, &mut Vec::new(), column_at);
     for (width, quad) in across {
         let tag = tag_for_opening(&quad, &coloured)
             .unwrap_or_else(|| WallTag::Single(active_groups[0].0.clone()));

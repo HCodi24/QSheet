@@ -8,6 +8,8 @@ use std::collections::HashMap;
 const MAX_OPENING: f32 = 6_000.0;
 /// How far a frame line may sit outside the wall's faces.
 const SLACK: f32 = 20.0;
+/// Nearby parallel runs count as one line of a frame.
+const LINE_OFFSET_TOLERANCE: f32 = 10.0;
 /// Side of the squares that gaps are filed under, so each line only meets those near it.
 const CELL: f32 = 2_000.0;
 
@@ -35,19 +37,53 @@ impl Gap {
         [self.at(0.0, 0.0), self.at(t, 0.0), self.at(t, l), self.at(0.0, l)]
     }
 
-    /// Where `line` runs along the gap within the wall's thickness: its offset across, and the
-    /// stretch of the gap it covers.
-    fn covered_by(&self, line: &Segment) -> Option<(f32, f32, f32)> {
-        let local = |p: [f32; 2]| {
-            let (x, y) = (p[0] - self.from[0], p[1] - self.from[1]);
-            (x * self.across[0] + y * self.across[1], x * self.ahead[0] + y * self.ahead[1])
-        };
-        let ((s0, a0), (s1, a1)) = (local(line.from), local(line.to));
-        let level = (s1 - s0).abs() <= 0.02 * (a1 - a0).abs();
-        let within = s0 >= -SLACK && s0 <= self.thickness + SLACK;
-        let (low, high) = (a0.min(a1).max(0.0), a0.max(a1).min(self.length));
-        (level && within && high > low).then_some((s0, low, high))
+    fn local(&self, p: [f32; 2]) -> (f32, f32) {
+        let (x, y) = (p[0] - self.from[0], p[1] - self.from[1]);
+        (x * self.across[0] + y * self.across[1], x * self.ahead[0] + y * self.ahead[1])
     }
+
+    /// The offset and extent of a possible frame line confined to the gap.
+    fn covered_by(&self, (s0, a0): (f32, f32), (s1, a1): (f32, f32)) -> Option<(f32, f32, f32)> {
+        let level = (s1 - s0).abs() <= 0.02 * (a1 - a0).abs();
+        let within = [s0, s1].into_iter().all(|side| (-SLACK..=self.thickness + SLACK).contains(&side));
+        let (start, end) = (a0.min(a1), a0.max(a1));
+        // A line continuing well past a jamb is part of the surrounding drawing.
+        let ends_at_gap = start >= -self.thickness && end <= self.length + self.thickness;
+        let (low, high) = (start.max(0.0), end.min(self.length));
+        (level && within && ends_at_gap && high > low).then_some(((s0 + s1) * 0.5, low, high))
+    }
+
+    fn floor_crossing(&self, (s0, a0): (f32, f32), (s1, a1): (f32, f32), layer: u16) -> Option<FloorCrossing> {
+        let (low, high) = (s0.min(s1), s0.max(s1));
+        let along = (a0 + a1) * 0.5;
+        let transverse = (a0 - a1).abs() <= 0.02 * (high - low);
+        let extends_outside = low < -SLACK || high > self.thickness + SLACK;
+        (transverse && extends_outside && along > SLACK && along < self.length - SLACK
+            && high >= -SLACK && low <= self.thickness + SLACK)
+            .then_some(FloorCrossing { layer, along, low, high })
+    }
+}
+
+struct FloorCrossing {
+    layer: u16,
+    along: f32,
+    low: f32,
+    high: f32,
+}
+
+/// Tile joints cross a floor line at repeated positions and continue outside the wall band.
+fn on_floor_grid(layer: u16, offset: f32, crossings: &[FloorCrossing]) -> bool {
+    let mut positions = crossings.iter()
+        .filter(|c| c.layer == layer && (c.low - SLACK..=c.high + SLACK).contains(&offset))
+        .map(|c| c.along);
+    let Some(first) = positions.next() else { return false };
+    let Some(second) = positions.clone().find(|&along| (along - first).abs() > SLACK) else { return false };
+    positions.any(|along| (along - first).abs() > SLACK && (along - second).abs() > SLACK)
+}
+
+fn is_floor_layer(name: &str) -> bool {
+    name.to_lowercase().split(|c: char| !c.is_alphanumeric())
+        .any(|word| matches!(word, "sàn" | "san" | "floor"))
 }
 
 /// Joins edges that carry straight on (including across each closed loop's closing corner),
@@ -257,7 +293,7 @@ fn frame_lines(mut runs: Vec<(f32, f32, f32)>, length: f32) -> Vec<f32> {
     let mut i = 0;
     while i < runs.len() {
         let offset = runs[i].0;
-        let group = i + runs[i..].iter().take_while(|r| r.0 - offset <= 10.0).count();
+        let group = i + runs[i..].iter().take_while(|r| r.0 - offset <= LINE_OFFSET_TOLERANCE).count();
         let mut run: Vec<(f32, f32)> = runs[i..group].iter().map(|r| (r.1, r.2)).collect();
         run.sort_by(|a, b| a.0.total_cmp(&b.0));
         let (mut covered, mut end) = (0.0, 0.0_f32);
@@ -275,11 +311,11 @@ fn frame_lines(mut runs: Vec<(f32, f32, f32)>, length: f32) -> Vec<f32> {
 
 /// Whether the lines across a gap say it is a door or window. Two wall ends facing each other need
 /// one; anything else needs two, as one stray line (a floor joint) proves little. Running into the
-/// side of a wall, one of them must be inside the thickness (glass, leaf, frame): the two faces
-/// alone are only the wall's outline carried on.
+/// side of a wall needs a line inside the thickness (glass, leaf, frame).
 fn is_opening(gap: &Gap, lines: &[f32]) -> bool {
-    let inside = |&offset: &f32| offset > SLACK && offset < gap.thickness - SLACK;
-    lines.len() >= if gap.facing { 1 } else { 2 } && (gap.closed || lines.iter().any(inside))
+    let has_inner_line = lines.iter().any(|&offset| offset > SLACK && offset < gap.thickness - SLACK);
+    let minimum = if gap.facing { 1 } else { 2 };
+    lines.len() >= minimum && (gap.closed || has_inner_line)
 }
 
 /// The openings between painted walls: gaps with a door or window frame drawn across them. A
@@ -288,9 +324,12 @@ pub(super) fn openings(
     areas: &[Vec<Edge>],
     others: &[Vec<Edge>],
     segments: &[Segment],
+    layers: &[String],
+    floor_spans: &mut Vec<[[f32; 2]; 4]>,
     blocked: impl Fn([f32; 2]) -> bool,
 ) -> Vec<(u32, [[f32; 2]; 4])> {
     let gaps = gaps(areas, others);
+    let floor_layers: Vec<_> = layers.iter().map(|name| is_floor_layer(name)).collect();
     let mut filed: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
     for (i, (_, gap)) in gaps.iter().enumerate() {
         let [p, _, q, _] = gap.quad();
@@ -299,6 +338,7 @@ pub(super) fn openings(
         }
     }
     let mut runs = vec![Vec::new(); gaps.len()];
+    let mut crossings: Vec<Vec<FloorCrossing>> = (0..gaps.len()).map(|_| Vec::new()).collect();
     let mut near = Vec::new();
     // Hatch strokes are not frames, and a line too long to file is a grid axis.
     for line in segments.iter().filter(|s| s.gap == 0.0) {
@@ -311,7 +351,13 @@ pub(super) fn openings(
         near.sort_unstable();
         near.dedup();
         for &i in &near {
-            runs[i].extend(gaps[i].1.covered_by(line));
+            let gap = &gaps[i].1;
+            let from = gap.local(line.from);
+            let to = gap.local(line.to);
+            if let Some(run) = gap.covered_by(from, to) {
+                runs[i].push((line.layer, run));
+            }
+            crossings[i].extend(gap.floor_crossing(from, to, line.layer));
         }
     }
     let solid_barriers: Vec<(&[Edge], [f32; 4])> = areas
@@ -321,16 +367,37 @@ pub(super) fn openings(
         .collect();
     let candidates: Vec<(u32, &Gap)> = gaps
         .iter()
-        .zip(runs)
-        .filter(|((_, gap), run)| {
-            is_opening(gap, &frame_lines(run.clone(), gap.length))
-                && ![0.25, 0.5, 0.75]
+        .zip(runs.into_iter().zip(crossings))
+        .filter_map(|(&(width, ref gap), (runs, crossings))| {
+            let mut floor_runs = Vec::new();
+            let mut named_floor_runs = Vec::new();
+            let mut frame_runs = Vec::new();
+            for (layer, run) in runs {
+                if floor_layers.get(usize::from(layer)) == Some(&true) {
+                    named_floor_runs.push(run);
+                    floor_runs.push(run);
+                } else if on_floor_grid(layer, run.0, &crossings) {
+                    floor_runs.push(run);
+                } else {
+                    frame_runs.push(run);
+                }
+            }
+            // A floor outline can also be duplicated on a wall layer.
+            let floor_offsets = frame_lines(floor_runs, gap.length);
+            frame_runs.retain(|&(offset, _, _)| {
+                !floor_offsets.iter().any(|&floor| (offset - floor).abs() <= LINE_OFFSET_TOLERANCE)
+            });
+            let is_opening = is_opening(gap, &frame_lines(frame_runs, gap.length));
+            let clear = ![0.25, 0.5, 0.75]
                     .into_iter()
                     .any(|part| blocked(gap.at(gap.thickness / 2.0, gap.length * part)))
                 && !over_a_wall(gap, areas)
-                && !beside_a_wall(gap, &solid_barriers)
+                && !beside_a_wall(gap, &solid_barriers);
+            if clear && !is_opening && !frame_lines(named_floor_runs, gap.length).is_empty() {
+                floor_spans.push(gap.quad());
+            }
+            (clear && is_opening).then_some((width, gap))
         })
-        .map(|((width, gap), _)| (*width, gap))
         .collect();
     // Real wall-end-to-wall-end openings also form part of a wall line: a false strip beside a wall
     // whose span is mostly a wide window or door must still be rejected.
@@ -401,6 +468,15 @@ pub(super) fn widen_jambs(walls: &mut [Wall]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn openings(
+        areas: &[Vec<Edge>],
+        others: &[Vec<Edge>],
+        segments: &[Segment],
+        blocked: impl Fn([f32; 2]) -> bool,
+    ) -> Vec<(u32, [[f32; 2]; 4])> {
+        super::openings(areas, others, segments, &[], &mut Vec::new(), blocked)
+    }
 
     fn wall(x: f32, length: f32, y: f32) -> Vec<Edge> {
         let p = [[x, y], [x + length, y], [x + length, y + 200.0], [x, y + 200.0]];

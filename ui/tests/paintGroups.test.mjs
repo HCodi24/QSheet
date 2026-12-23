@@ -49,16 +49,12 @@ test("two heights of the same width get different default colours", () => {
   equal(colours["200"], base[200]);
 });
 
-test("an unknown height gets a neutral tone distinct from known heights", () => {
-  const colours = ensureHeightColours(base, paint(), paint(
-    wall(200, { heightMm: 650 }),
-    wall(200, { heightMm: null }),
-  ));
-  const neutral = colours["200_HNA"];
-  const [r, g, b] = [1, 3, 5].map((at) => parseInt(neutral.slice(at, at + 2), 16));
-  equal(r, g);
-  equal(g, b);
-  notEqual(neutral, colours["200_H650"]);
+test("a wall without a code takes its width colour, so 100 and 200 stay apart", () => {
+  const thin = wall(100, { heightMm: null });
+  const thick = wall(200, { heightMm: null });
+  const colours = ensureHeightColours(base, paint(), paint(thin, thick));
+  equal(wallPaintColour(thin, colours), base[100]);
+  equal(wallPaintColour(thick, colours), base[200]);
 });
 
 test("adding a new group keeps the colours already painted", () => {
@@ -137,17 +133,14 @@ test("an opening with a height gets the group colour even when it comes first", 
   equal(wallPaintColour(wall(200, { heightMm: 650 }), colours), colours["200_H650"]);
 });
 
-test("a wall of unknown height stays distinct from an opening without a height", () => {
-  const unknownWall = wall(200, { heightMm: null });
+test("a full-height wall keeps its own group but shares the colour of an opening without a height", () => {
+  const fullWall = wall(200, { heightMm: null });
   const plainOpening = wall(200, { opening: true, heightMm: null });
-  equal(paintGroupKey(unknownWall), "200_HNA");
+  equal(paintGroupKey(fullWall), "200_HNA");
   equal(paintGroupKey(plainOpening), "200");
-  const colours = ensureHeightColours(base, paint(), paint(unknownWall, plainOpening));
-  notEqual(colours["200_HNA"], undefined);
-  equal(colours["200"], base["200"]);
-  equal(wallPaintColour(unknownWall, colours), colours["200_HNA"]);
+  const colours = ensureHeightColours(base, paint(), paint(fullWall, plainOpening));
+  equal(wallPaintColour(fullWall, colours), base["200"]);
   equal(wallPaintColour(plainOpening, colours), base["200"]);
-  notEqual(wallPaintColour(unknownWall, colours), wallPaintColour(plainOpening, colours));
 });
 
 test("width-only paint keeps the width key and colour for walls and openings", () => {
